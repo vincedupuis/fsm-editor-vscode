@@ -159,10 +159,47 @@ export function writeMachine(model: FsmModel): Written {
   return { modelText: r.modelText, layoutText: r.layoutText, lines: new Map(Object.entries(r.lines)), model: r.model ?? model };
 }
 
-/** The ids fsm-cli gives a model's elements (in its problems and generated code's traces), by the model's own ids. */
-/** What entering `model` leads to at once, as load's `atOnce` gives it. */
-export const atOnce = (model: FsmModel): MachineAtOnce => call<MachineAtOnce>('atOnce', { model });
+/**
+ * What entering `model` leads to at once, as load's `atOnce` gives it; given the summaries of its submachines (as for
+ * `validate`), seeing into them.
+ */
+export const atOnce = (model: FsmModel, submachines: SubmachineInfo = {}): MachineAtOnce => call<MachineAtOnce>('atOnce', { model, submachines });
 
+/** A machine found at a submachine state's path; `key` names its file. */
+export interface FoundMachine {
+  key: string;
+  name: string;
+  file?: string;
+  points: ConnectionPointInfo[];
+  defaultEntry: boolean;
+  model: FsmModel;
+}
+
+/**
+ * The summaries of the machines `model`'s submachine states reference, for `validate`: `find` gives the machine at a
+ * path from the file `key` (null: none). Each one's `atOnce` sees into its own submachines, and theirs, down to a
+ * machine already on the way (a cycle of submachines, which validation reports).
+ */
+export async function submachineSummaries(
+  key: string,
+  model: FsmModel,
+  find: (from: string, path: string) => Promise<FoundMachine | null>,
+  visiting: string[] = [key],
+): Promise<SubmachineInfo> {
+  const info: SubmachineInfo = {};
+  for (const path of new Set(model.vertices.filter((v) => v.type === 'state' && v.submachine).map((v) => v.submachine!))) {
+    const m = await find(key, path);
+    if (!m) {
+      info[path] = { found: false, points: [] };
+      continue;
+    }
+    const seen = visiting.includes(m.key) ? undefined : atOnce(m.model, await submachineSummaries(m.key, m.model, find, [...visiting, m.key]));
+    info[path] = { found: true, name: m.name, ...(m.file !== undefined && { file: m.file }), points: m.points, defaultEntry: m.defaultEntry, ...(seen && { atOnce: seen }) };
+  }
+  return info;
+}
+
+/** The ids fsm-cli gives a model's elements (in its problems and generated code's traces), by the model's own ids. */
 export const derivedIds = (model: FsmModel): Map<string, string> => new Map(Object.entries(call<Record<string, string>>('derivedIds', { model })));
 
 /** An old file to convert: its path (`/`-separated, absolute) and text. */

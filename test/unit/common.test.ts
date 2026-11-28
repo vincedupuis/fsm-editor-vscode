@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { atOnce, call, compareModels, keysOf, load, readMachine, validate, writeMachine } from '../../src/common';
+import { atOnce, call, compareModels, keysOf, load, readMachine, submachineSummaries, validate, writeMachine } from '../../src/common';
 import { root } from './harness';
 
 /** Numbers as written by either side (2000 and 2000.0 alike), objects without order. */
@@ -65,5 +65,28 @@ describe('fsm-editor-common', () => {
     assert.deepEqual(atOnce(loaded.model), loaded.atOnce);
     const issues = validate(load(again).model, { 'Leaves.fsm': { found: true, name: loaded.name, points: loaded.points, atOnce: loaded.atOnce } });
     assert.deepEqual(issues.map((i) => i.message), ["Completion transitions form a cycle: 'S' -> 'S'. The machine would take them forever, without waiting for an event."]);
+  });
+
+  it('sees into the submachines of submachines, down to a cycle of them', async () => {
+    // Wraps leaves at once only because Leaves does; Twice enters Wraps again from there, forever. Loop uses itself.
+    const files: Record<string, string> = {
+      'Leaves.fsm': '{ "version": 1, "name": "Leaves", "type": "behavioral", "points": [{ "name": "out", "type": "exitPoint" }], "initial": { "target": "Q" }, "elements": [{ "name": "Q", "type": "state", "transitions": [{ "type": "external", "target": "Leaves.out" }] }] }',
+      'Wraps.fsm': '{ "version": 1, "name": "Wraps", "type": "behavioral", "points": [{ "name": "out", "type": "exitPoint" }], "initial": { "target": "W" }, "elements": [{ "name": "W", "type": "state", "submachine": "Leaves.fsm", "points": [{ "name": "out", "type": "exitPoint", "transitions": [{ "type": "external", "target": "Wraps.out" }] }] }] }',
+      'Twice.fsm': '{ "version": 1, "name": "Twice", "type": "behavioral", "initial": { "target": "S" }, "elements": [{ "name": "S", "type": "state", "submachine": "Wraps.fsm", "points": [{ "name": "out", "type": "exitPoint", "transitions": [{ "type": "external", "target": "S" }] }] }] }',
+      'Loop.fsm': '{ "version": 1, "name": "Loop", "type": "behavioral", "initial": { "target": "L" }, "elements": [{ "name": "L", "type": "state", "submachine": "Loop.fsm" }] }',
+    };
+    const find = async (_: string, path: string) => {
+      if (!files[path]) return null;
+      const l = load(files[path]);
+      return { key: path, name: l.name, points: l.points, defaultEntry: l.defaultEntry, model: l.model };
+    };
+    const twice = load(files['Twice.fsm']).model;
+    const info = await submachineSummaries('Twice.fsm', twice, find);
+    assert.deepEqual(info['Wraps.fsm'].atOnce, { default: { finishes: false, exits: ['out'] }, points: {} });
+    assert.deepEqual(validate(twice, info).map((i) => i.message), ["Completion transitions form a cycle: 'S' -> 'S'. The machine would take them forever, without waiting for an event."]);
+    // Its own submachine: not seen into again.
+    const loop = await submachineSummaries('Loop.fsm', load(files['Loop.fsm']).model, find);
+    assert.equal(loop['Loop.fsm'].found, true);
+    assert.equal(loop['Loop.fsm'].atOnce, undefined);
   });
 });

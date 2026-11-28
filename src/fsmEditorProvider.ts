@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
-import { Issue, LoadError, Problem, atOnce, checkText, convertGroup, derivedIds, hasConflictMarkers, isOldFormat, load, readMachine, splitConflicts, validate, writeMachine } from './common';
+import { Issue, LoadError, Problem, checkText, convertGroup, derivedIds, hasConflictMarkers, isOldFormat, load, readMachine, splitConflicts, submachineSummaries, validate, writeMachine } from './common';
 import { ExtractError, extractSubmachine, namesInside, proposedName } from './extract';
 import { DiffSession, MergeFiles, MergeSession, Pane, Texts } from './sessions';
-import { ConnectionPointInfo, FsmModel, MachineAtOnce, MachineInfo, SubmachineInfo, defaultModel, hasDefaultEntry, machineConnectionPoints, normalizeModel } from './model';
+import { ConnectionPointInfo, FsmModel, MachineInfo, SubmachineInfo, defaultModel, hasDefaultEntry, machineConnectionPoints, normalizeModel } from './model';
 import { TraceView } from './trace/replay';
 import { basename, decodeText, dirname, encodeText, joinPath, relative } from './util';
 import { showError } from './errors';
@@ -42,7 +42,7 @@ interface MachineSummary {
   name: string;
   points: ConnectionPointInfo[];
   defaultEntry: boolean;
-  atOnce: MachineAtOnce;
+  model: FsmModel;
 }
 
 /** What a document holds at one point of its history. */
@@ -1186,7 +1186,7 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
         let summary: MachineSummary | null = null;
         try {
           const m = s.json ? normalizeModel(JSON.parse(s.json)) : undefined;
-          if (m) summary = { name: m.name, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), atOnce: atOnce(m) };
+          if (m) summary = { name: m.name, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), model: m };
         } catch {
           summary = null;
         }
@@ -1210,10 +1210,10 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
         // An old file's names as converting it gives them.
         const converted = convertGroup([{ path: uri.path, text }])[0];
         if (converted.error || !converted.model) throw new LoadError(converted.error);
-        summary = { name: converted.model.name, points: machineConnectionPoints(converted.model), defaultEntry: hasDefaultEntry(converted.model), atOnce: atOnce(converted.model) };
+        summary = { name: converted.model.name, points: machineConnectionPoints(converted.model), defaultEntry: hasDefaultEntry(converted.model), model: converted.model };
       } else {
         const loaded = load(text);
-        summary = { name: loaded.name, points: loaded.points, defaultEntry: loaded.defaultEntry, atOnce: loaded.atOnce };
+        summary = { name: loaded.name, points: loaded.points, defaultEntry: loaded.defaultEntry, model: loaded.model };
       }
     } catch (e) {
       if (!(e instanceof LoadError) && !(e instanceof SyntaxError)) throw e;
@@ -1244,27 +1244,25 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
       if (u.toString() === uri.toString()) continue;
       const s = await this.summaryOf(u);
       if (!s) continue;
-      out.push({ href: relative(dirname(this.location(uri).path), u.path), name: s.name, file: vscode.workspace.asRelativePath(u), points: s.points, defaultEntry: s.defaultEntry, atOnce: s.atOnce });
+      out.push({ href: relative(dirname(this.location(uri).path), u.path), name: s.name, file: vscode.workspace.asRelativePath(u), points: s.points, defaultEntry: s.defaultEntry });
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** Reads the machines referenced by submachine states, to learn their names and connection points. */
+  /**
+   * Reads the machines referenced by submachine states, to learn their names and connection points, and what entering
+   * them leads to at once (seeing into their own submachines).
+   */
   private async resolveSubmachines(uri: vscode.Uri, model: FsmModel, machines: MachineInfo[]): Promise<SubmachineInfo> {
-    const paths = new Set(model.vertices.filter((v) => v.type === 'state' && v.submachine).map((v) => v.submachine!));
-    const info: SubmachineInfo = {};
-    for (const path of paths) {
-      const known = machines.find((m) => m.href === path);
-      if (known) {
-        info[path] = { found: true, name: known.name, file: known.file, points: known.points, defaultEntry: known.defaultEntry, atOnce: known.atOnce };
-        continue;
-      }
-      // Outside the workspace, or written with a different relative path.
-      const target = this.resolvePath(uri, path);
+    const uris = new Map([[uri.toString(), uri]]);
+    return submachineSummaries(uri.toString(), model, async (from, path) => {
+      // Outside the workspace, or written with a different relative path: found by its path.
+      const known = from === uri.toString() ? machines.find((m) => m.href === path) : undefined;
+      const target = this.resolvePath(uris.get(from)!, path);
+      uris.set(target.toString(), target);
       const s = await this.summaryOf(target);
-      info[path] = s ? { found: true, name: s.name, file: vscode.workspace.asRelativePath(target), points: s.points, defaultEntry: s.defaultEntry, atOnce: s.atOnce } : { found: false, points: [] };
-    }
-    return info;
+      return s && { key: target.toString(), name: s.name, file: known?.file ?? vscode.workspace.asRelativePath(target), points: s.points, defaultEntry: s.defaultEntry, model: s.model };
+    });
   }
 
   private async openSubmachine(from: vscode.Uri, path: string) {

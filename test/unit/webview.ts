@@ -7,8 +7,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Browser, Page, chromium } from 'playwright';
-import { LostError, atOnce, checkText, readMachine, validate, writeMachine } from '../../src/common';
-import { FsmModel, MachineInfo, SubmachineInfo, hasDefaultEntry, machineConnectionPoints } from '../../src/model';
+import { LostError, checkText, readMachine, submachineSummaries, validate, writeMachine } from '../../src/common';
+import { FsmModel, MachineInfo, hasDefaultEntry, machineConnectionPoints } from '../../src/model';
 import { root } from './harness';
 
 const HTML = `<!DOCTYPE html>
@@ -138,15 +138,13 @@ export class Webview {
     await this.page.evaluate((m) => (globalThis as any).postMessage(m, '*'), msg as any);
   }
 
-  private update(): Promise<void> {
-    // As the provider lists the workspace's machines and resolves the submachine states' paths.
-    const machines: MachineInfo[] = Object.entries(this.others).map(([href, m]) => ({ href, name: m.name, file: href, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), atOnce: atOnce(m) }));
-    const submachines: SubmachineInfo = {};
-    for (const v of this.model.vertices) {
-      if (v.type !== 'state' || !v.submachine) continue;
-      const m = machines.find((x) => x.href === v.submachine);
-      submachines[v.submachine] = m ? { found: true, name: m.name, file: m.file, points: m.points, defaultEntry: m.defaultEntry, atOnce: m.atOnce } : { found: false, points: [] };
-    }
+  private async update(): Promise<void> {
+    // As the provider lists the workspace's machines and resolves the submachine states' paths (all in one folder).
+    const machines: MachineInfo[] = Object.entries(this.others).map(([href, m]) => ({ href, name: m.name, file: href, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m) }));
+    const submachines = await submachineSummaries('', this.model, async (_, path) => {
+      const m = this.others[path];
+      return m ? { key: path, name: m.name, file: path, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), model: m } : null;
+    });
     let issues: unknown[] = [];
     try {
       issues = validate(this.model, submachines);

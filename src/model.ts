@@ -177,8 +177,6 @@ export interface MachineInfo {
   points: ConnectionPointInfo[];
   /** It can be started by default (`hasDefaultEntry`). */
   defaultEntry: boolean;
-  /** What entering it leads to at once (fsm-editor-common's `atOnce`). */
-  atOnce?: MachineAtOnce;
 }
 
 /** What entering a machine leads to at once, through completion transitions alone, without waiting for an event. */
