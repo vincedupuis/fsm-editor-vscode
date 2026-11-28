@@ -361,11 +361,253 @@ function entryMachine(): FsmModel {
   return b.model;
 }
 
+/** An exit point reached from two orthogonal regions, as a join. */
+function both(): FsmModel {
+  const b = new ModelBuilder('Both');
+  const s = b.state('S', 'r_root', {}, 2);
+  const out = b.vertex('exitPoint', s, { name: 'out' });
+  const a1 = b.state('A1', 'S_r0');
+  const a2 = b.state('A2', 'S_r0');
+  const b1 = b.state('B1', 'S_r1');
+  const b2 = b.state('B2', 'S_r1');
+  const done = b.state('Done');
+  b.init(s);
+  b.init(a1, 'S_r0');
+  b.init(b1, 'S_r1');
+  b.t(a1, a2, { triggers: ['a'] });
+  b.t(b1, b2, { triggers: ['b'] });
+  b.t(a2, out, { action: 'fromA()' });
+  b.t(b2, out, { action: 'fromB()' });
+  b.t(out, done);
+  return b.model;
+}
+
+/** A state test in(S) in a guard. */
+function stateTests(): FsmModel {
+  const b = new ModelBuilder('Tests');
+  const o = b.state('O', 'r_root', {}, 2);
+  const a = b.state('A', 'O_r0');
+  const done = b.state('Done', 'O_r0');
+  const idle = b.state('Idle', 'O_r1');
+  const busy = b.state('Busy', 'O_r1');
+  b.init(o);
+  b.init(a, 'O_r0');
+  b.init(idle, 'O_r1');
+  b.t(a, done, { triggers: ['finish'], guard: '!in(Busy)' });
+  b.t(idle, busy, { triggers: ['work'] });
+  b.t(busy, idle, { triggers: ['rest'] });
+  return b.model;
+}
+
+/** A junction without [else]: no true guard, no transition. */
+function noElse(): FsmModel {
+  const b = new ModelBuilder('NoElse');
+  const s = b.state('S', 'r_root', { exit: 'leaveS()' });
+  const x = b.state('X');
+  const j = b.vertex('junction');
+  b.init(s);
+  b.t(s, j, { triggers: ['e'] });
+  b.t(j, x, { guard: 'c()' });
+  return b.model;
+}
+
+/** `all`: the events the state's other transitions don't name, not the deferred ones nor time events. */
+function any(): FsmModel {
+  const b = new ModelBuilder('Any');
+  const s = b.state('S', 'r_root', { deferrable: ['later'] });
+  const t = b.state('T');
+  b.init(s);
+  b.t(s, s, { triggers: ['all'], kind: 'internal', action: 'took()' });
+  b.t(s, t, { triggers: ['go'] });
+  b.t(s, t, { triggers: ['after(1s)'], guard: 'never()' });
+  b.t(t, s, { triggers: ['other'] });
+  b.t(t, t, { triggers: ['later'], kind: 'internal', action: 'later()' });
+  return b.model;
+}
+
+/** Several true guards on a choice or junction: the first in file order, else last. */
+function guards(kind: 'choice' | 'junction'): FsmModel {
+  const b = new ModelBuilder(kind === 'choice' ? 'ChoiceGuards' : 'JunctionGuards');
+  const s = b.state('S');
+  const x = b.state('X');
+  const y = b.state('Y');
+  const z = b.state('Z');
+  const p = b.vertex(kind);
+  b.init(s);
+  b.t(s, p, { triggers: ['e'] });
+  b.t(p, z, { guard: 'else' });
+  b.t(p, x, { guard: 'g1()' });
+  b.t(p, y, { guard: 'g2()' });
+  b.t(x, s, { triggers: ['back'] });
+  b.t(y, s, { triggers: ['back'] });
+  return b.model;
+}
+
+/** Conflicting transitions of a state: the first enabled in file order. */
+function conflict(): FsmModel {
+  const b = new ModelBuilder('Conflict');
+  const s = b.state('S');
+  const x = b.state('X');
+  const y = b.state('Y');
+  b.init(s);
+  b.t(s, x, { triggers: ['e'], guard: 'a()' });
+  b.t(s, y, { triggers: ['e'], guard: 'b()' });
+  b.t(x, s, { triggers: ['back'] });
+  b.t(y, s, { triggers: ['back'] });
+  return b.model;
+}
+
+/** Two orthogonal regions leaving their state on the same event: the first region's transition. */
+function regionsLeaving(): FsmModel {
+  const b = new ModelBuilder('Regions');
+  const o = b.state('O', 'r_root', { exit: 'exitO()' }, 2);
+  const a = b.state('A', 'O_r0');
+  const bb = b.state('B', 'O_r1');
+  b.init(o);
+  b.init(a, 'O_r0');
+  b.init(bb, 'O_r1');
+  b.t(a, b.state('Out1'), { triggers: ['e'], guard: 'ga()', action: 'fa()' });
+  b.t(bb, b.state('Out2'), { triggers: ['e'], guard: 'gb()', action: 'fb()' });
+  return b.model;
+}
+
+/** Completion events of two regions, and an event sent meanwhile. */
+function completions(): FsmModel {
+  const b = new ModelBuilder('Completions');
+  const idle = b.state('Idle');
+  b.state('P', 'r_root', {}, 2);
+  const a1 = b.state('A1', 'P_r0');
+  const a2 = b.state('A2', 'P_r0');
+  const b1 = b.state('B1', 'P_r1');
+  const b2 = b.state('B2', 'P_r1');
+  const fork = b.vertex('fork');
+  b.init(idle);
+  b.t(idle, fork, { triggers: ['go'], action: 'sendX()' });
+  b.t(fork, a1);
+  b.t(fork, b1);
+  b.t(a1, a2, { action: 'ca()' });
+  b.t(b1, b2, { action: 'cb()' });
+  b.t(a2, a2, { triggers: ['x'], kind: 'internal', action: 'xa()' });
+  b.t(b2, b2, { triggers: ['x'], kind: 'internal', action: 'xb()' });
+  return b.model;
+}
+
+/** Events sent from actions. */
+function queue(): FsmModel {
+  const b = new ModelBuilder('Queue');
+  const s = b.state('S');
+  const t = b.state('T');
+  b.init(s);
+  b.t(s, t, { triggers: ['go'], action: 'sendAB()' });
+  b.t(s, b.state('Wrong'), { triggers: ['a'] });
+  b.t(t, t, { triggers: ['a'], kind: 'internal', action: 'fa()' });
+  b.t(t, t, { triggers: ['b'], kind: 'internal', action: 'fb()' });
+  b.t(t, t, { triggers: ['c'], kind: 'internal', action: 'fc()' });
+  return b.model;
+}
+
+/** Several deferred events, a completion event and an event sent meanwhile. */
+function deferred(): FsmModel {
+  const b = new ModelBuilder('Deferred');
+  const busy = b.state('Busy', 'r_root', { deferrable: ['a', 'b'] });
+  const mid = b.state('Mid');
+  const idle = b.state('Idle');
+  b.init(busy);
+  b.t(busy, mid, { triggers: ['done'], action: 'sendC()' });
+  b.t(mid, idle, { action: 'mid()' });
+  b.t(mid, mid, { triggers: ['a'], kind: 'internal', action: 'tooEarly()' });
+  b.t(idle, idle, { triggers: ['a'], kind: 'internal', action: 'fa()' });
+  b.t(idle, idle, { triggers: ['b'], kind: 'internal', action: 'fb()' });
+  b.t(idle, idle, { triggers: ['c'], kind: 'internal', action: 'fc()' });
+  return b.model;
+}
+
+/** A substate deferring the event of its enclosing state's transition. */
+function enclosing(): FsmModel {
+  const b = new ModelBuilder('Enclosing');
+  const c = b.state('C', 'r_root', {}, 1);
+  const s = b.state('S', 'C_r0', { deferrable: ['e'] });
+  const s2 = b.state('S2', 'C_r0');
+  b.init(c);
+  b.init(s, 'C_r0');
+  b.t(c, b.state('Out'), { triggers: ['e'] });
+  b.t(s, s2, { triggers: ['next'] });
+  return b.model;
+}
+
+/** The order of orthogonal regions, entered and left. */
+function regionOrder(): FsmModel {
+  const b = new ModelBuilder('RegionOrder');
+  const idle = b.state('Idle');
+  const p = b.state('P', 'r_root', { entry: 'enterP()', exit: 'exitP()' }, 2);
+  const a = b.state('A', 'P_r0', { entry: 'enterA()', exit: 'exitA()' });
+  const bb = b.state('B', 'P_r1', { entry: 'enterB()', exit: 'exitB()' });
+  b.init(idle);
+  b.init(a, 'P_r0');
+  b.init(bb, 'P_r1');
+  b.t(idle, p, { triggers: ['go'] });
+  b.t(p, idle, { triggers: ['leave'] });
+  return b.model;
+}
+
+/** A fork, or an entry point, whose transitions are in the reverse order of their regions. */
+function reversed(via: 'fork' | 'entryPoint'): FsmModel {
+  const b = new ModelBuilder(via === 'fork' ? 'Fork' : 'EntryFork');
+  const idle = b.state('Idle');
+  const p = b.state('P', 'r_root', { entry: 'enterP()' }, 2);
+  const a = b.state('A', 'P_r0', { entry: 'enterA()' });
+  const bb = b.state('B', 'P_r1', { entry: 'enterB()' });
+  const v = via === 'fork' ? b.vertex('fork') : b.vertex('entryPoint', p, { name: 'in' });
+  b.init(idle);
+  b.t(idle, v, { triggers: ['go'] });
+  b.t(v, bb, { action: 'toB()' });
+  b.t(v, a, { action: 'toA()' });
+  return b.model;
+}
+
+/** A protocol machine with a deferred event, a time event and a completion transition. */
+function session(): FsmModel {
+  const b = new ModelBuilder('Session', 'protocol');
+  b.model.context = 'Session';
+  const idle = b.state('Idle');
+  const busy = b.state('Busy', 'r_root', { deferrable: ['open'] });
+  const cooling = b.state('Cooling');
+  b.init(idle);
+  b.t(idle, busy, { triggers: ['open'] });
+  b.t(busy, cooling, { triggers: ['after(1s)'] });
+  b.t(cooling, idle);
+  return b.model;
+}
+
+/** A protocol machine with an event that only a state's defer names. */
+function pinged(): FsmModel {
+  const b = new ModelBuilder('Pinged', 'protocol');
+  b.model.context = 'Pinged';
+  const idle = b.state('Idle');
+  const busy = b.state('Busy', 'r_root', { deferrable: ['ping'] });
+  b.init(idle);
+  b.t(idle, busy, { triggers: ['open'] });
+  b.t(busy, idle, { triggers: ['close'] });
+  return b.model;
+}
+
+/** A protocol transition with a postcondition. */
+function lamp(): FsmModel {
+  const b = new ModelBuilder('Lamp', 'protocol');
+  b.model.context = 'Lamp';
+  const off = b.state('Off');
+  const on = b.state('On');
+  b.init(off);
+  b.t(off, on, { triggers: ['press'], postcondition: 'isLit()' });
+  b.t(on, off, { triggers: ['press'] });
+  return b.model;
+}
+
 const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -603,6 +845,77 @@ describe('Boost.SML: semantics', () => {
   it(
     'stop leaves every state; resume re-enters them',
     check('Nested', ['start', 'e dive', 'clear', 'stop', 'take => exitDeep,exitD,exitC', 'active => ', 'resume', 'take => enterC,enterD,enterDeep', 'active => C,D,Deep']),
+  );
+  it('an exit point reached from several orthogonal regions waits for all of them, as a join', check('Both', ['start', 'e a', 'active => S,A2,B1', 'e b', 'take => fromA,fromB', 'active => Done']));
+
+  it('a state test in(S) holds while S is active', check('Tests', ['start', 'e work', 'e finish', 'active => O,A,Busy', 'e rest', 'e finish', 'active => O,Done,Idle']));
+
+  it('a junction whose guards are all false, without [else], does not fire', check('NoElse', ['start', 'e e', 'take => c', 'active => S', 'set c 1', 'e e', 'take => c,leaveS', 'active => X']));
+
+  it(
+    "all takes the events the state's other transitions don't name, except deferred and time events",
+    check('Any', ['start', 'e other', 'take => took', 'e later', 'take => ', 'fire', 'take => never', 'e go', 'take => later', 'active => T']),
+  );
+});
+
+// UML-CONFORMANCE.md, "Not defined by UML": what the generated code does where UML leaves it open.
+describe('Boost.SML: semantics UML leaves undefined', () => {
+  for (const kind of ['Choice', 'Junction']) {
+    it(
+      `several true guards on a ${kind.toLowerCase()}: the first true branch in file order, else last`,
+      check(`${kind}Guards`, ['set g1 1', 'set g2 1', 'start', 'e e', 'active => X', 'e back', 'set g1 0', 'e e', 'active => Y']),
+    );
+  }
+
+  it(
+    'conflicting transitions of a state: the first enabled one in file order fires',
+    check('Conflict', ['set a 1', 'set b 1', 'start', 'e e', 'active => X', 'e back', 'set a 0', 'e e', 'active => Y']),
+  );
+
+  it(
+    'one event in orthogonal regions: of two transitions leaving the state, the first fires',
+    check('Regions', ['set ga 1', 'set gb 1', 'start', 'clear', 'e e', 'take => ga,gb,exitO,fa', 'active => Out1']),
+  );
+
+  it(
+    'simultaneous completion events: in the order their states completed, all before the next event',
+    check('Completions', ['sends sendX x', 'start', 'e go', 'take => sendX,ca,cb,xa,xb']),
+  );
+
+  it(
+    'order of events: first in, first out; an event sent from an action waits for its transition to end',
+    check('Queue', ['sends sendAB a', 'sends sendAB b', 'sends fa c', 'start', 'e go', 'take => sendAB,fa,fb,fc', 'active => T']),
+  );
+
+  it(
+    'deferred events: in arrival order, after the completion events, before the other waiting events',
+    check('Deferred', ['sends sendC c', 'start', 'e a', 'e b', 'take => ', 'e done', 'take => sendC,mid,fa,fb,fc']),
+  );
+
+  it("a state deferring an event has priority over an enclosing state's transition", check('Enclosing', ['start', 'e e', 'active => C,S', 'e next', 'active => Out']));
+
+  it(
+    'orthogonal regions are entered, and left, in region order',
+    check('RegionOrder', ['start', 'e go', 'take => enterP,enterA,enterB', 'e leave', 'take => exitA,exitB,exitP']),
+  );
+
+  it("fork: the branches' effects in file order, then the targets in region order", check('Fork', ['start', 'e go', 'take => toB,toA,enterP,enterA,enterB', 'active => P,A,B']));
+
+  it('an entry point with several transitions works as a fork', check('EntryFork', ['start', 'e go', 'take => enterP,toB,toA,enterA,enterB', 'active => P,A,B']));
+
+  it(
+    'protocol machines: deferred events, time events and completion transitions are no violation',
+    check('Session', ['start', 'e open', 'e open', 'fire', 'take => ', 'active => Busy']),
+  );
+
+  it(
+    'protocol machines: an event that no transition names, only deferred, is allowed in every state',
+    check('Pinged', ['start', 'e ping', 'e open', 'e ping', 'e close', 'take => ', 'active => Idle']),
+  );
+
+  it(
+    'protocol machines: after a false postcondition, the machine stays in the state it reached and goes on',
+    check('Lamp', ['start', 'e press', 'take => isLit,!postcondition: Off -> On (press)', 'active => On', 'e press', 'take => ', 'active => Off']),
   );
 });
 

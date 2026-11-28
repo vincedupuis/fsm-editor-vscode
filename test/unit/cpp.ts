@@ -6,7 +6,9 @@
  * The driver reads one command per line: `start`, `startAt <point>`, `resume`,
  * `stop`, `listen` (record the listener's calls as `@finished`, `@exit <point>`),
  * `trace` (listen, and record onTrace calls as `~<machine> <kind> <id>`),
- * `e <event>`, `set <condition> 0|1`, `fire` (every pending timer), `done
+ * `e <event>`, `set <condition> 0|1`, `sends <action> <event>` (the action
+ * sends the event to the machine when called, after the events added before it),
+ * `fire` (every pending timer), `done
  * <activity>`, `clear` (forget the calls so far), and queries that print one
  * line: `take` (calls since the last take or clear), `active`, `pending`
  * (delays of the pending timers), `finished`, `terminated`. A C++ exception
@@ -164,7 +166,15 @@ function driver(machines: string[], files: Map<string, string>): string {
     '    std::map<std::uint64_t, std::pair<long long, std::function<void()>>> timers;',
     '    std::uint64_t next = 1;',
     '    bool tracing = false;',
-    '    void call(const std::string& name) { calls.push_back(name); }',
+    '    std::map<std::string, std::vector<std::string>> sends;',
+    '    std::function<void(const std::string&)> send;',
+    '    void call(const std::string& name) {',
+    '        calls.push_back(name);',
+    '        auto it = sends.find(name);',
+    '        if (it == sends.end() || !send) return;',
+    '        const auto events = it->second;',
+    '        for (const auto& e : events) send(e);',
+    '    }',
     '    bool condition(const std::string& prefix, const std::string& name) { call(prefix + name); return conditions[name]; }',
     '};',
     '',
@@ -242,6 +252,10 @@ function driver(machines: string[], files: Map<string, string>): string {
     if (timed) out.push('    FakeTimers timers(log);', `    ${m} machine(actions, timers);`);
     else out.push(`    ${m} machine(actions);`);
     out.push(`    ${m}Listener listener(log);`);
+    const events = [...ev.matchAll(/virtual void (\w+)\(\) = 0;/g)].map((x) => x[1]);
+    out.push('    log.send = [&](const std::string& event) {');
+    for (const name of events) out.push(`        if (event == "${name}") machine.${name}();`);
+    out.push('        (void)event;', '    };');
     out.push(`    static const char* const states[] = {${states.map((s) => `"${s}"`).join(', ')}${states.length ? '' : '""'}};`);
     out.push('    std::string line;');
     out.push('    while (std::getline(std::cin, line)) {');
@@ -256,6 +270,7 @@ function driver(machines: string[], files: Map<string, string>): string {
     for (const [, name] of ev.matchAll(/virtual void (\w+)\(\) = 0;/g)) out.push(`            else if (cmd == "e" && arg == "${name}") machine.${name}();`);
     for (const a of enumValues(ev, `${m}Activity`)) out.push(`            else if (cmd == "done" && arg == "${a}") machine.activityDone(${m}Activity::${a});`);
     out.push('            else if (cmd == "set") log.conditions[arg] = value == "1";');
+    out.push('            else if (cmd == "sends") log.sends[arg].push_back(value);');
     out.push('            else if (cmd == "fire") {');
     out.push('                auto due = log.timers;', '                log.timers.clear();', '                for (auto& t : due) t.second.second();', '            }');
     out.push('            else if (cmd == "take") { std::cout << "take: " << join(log.calls) << "\\n"; log.calls.clear(); }');

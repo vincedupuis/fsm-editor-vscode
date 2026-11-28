@@ -525,6 +525,366 @@ describe('semantics', () => {
     const steps = (await codeModel(sub.model)).entryPoints[0].steps;
     assert.ok(!steps.some((s: any) => s.kind === 'exitRegion'));
   });
+
+  it('a junction whose guards are all false, without [else], does not fire', async () => {
+    const b = new ModelBuilder('NoElse');
+    const s = b.state('S', 'r_root', { exit: 'leaveS()' });
+    const x = b.state('X');
+    const j = b.vertex('junction');
+    b.init(s);
+    b.t(s, j, { triggers: ['e'] });
+    b.t(j, x, { guard: 'c()' });
+    const { NoElse } = await load({ 'NoElse.fsm': b.model });
+    const rec = recorder();
+    const m = new NoElse(rec.actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['c']);
+    assert.deepEqual(m.activeStates, ['S']);
+    rec.conditions.c = true;
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['c', 'leaveS']);
+    assert.deepEqual(m.activeStates, ['X']);
+  });
+
+  it('a transition with several triggers fires on each of them', async () => {
+    const b = new ModelBuilder('Triggers');
+    const s = b.state('S');
+    const t = b.state('T');
+    b.init(s);
+    b.t(s, t, { triggers: ['go', 'start'] });
+    b.t(t, s, { triggers: ['back'] });
+    const { Triggers } = await load({ 'Triggers.fsm': b.model });
+    const m = new Triggers(recorder().actions);
+    m.start();
+    m.dispatch('go');
+    assert.deepEqual(m.activeStates, ['T']);
+    m.dispatch('back');
+    m.dispatch('start');
+    assert.deepEqual(m.activeStates, ['T']);
+  });
+
+  it("all takes the events the state's other transitions don't name, except deferred and time events", async () => {
+    const b = new ModelBuilder('Any');
+    const s = b.state('S', 'r_root', { deferrable: ['later'] });
+    const t = b.state('T');
+    b.init(s);
+    b.t(s, s, { triggers: ['all'], kind: 'internal', action: 'took()' });
+    b.t(s, t, { triggers: ['go'] });
+    b.t(s, t, { triggers: ['after(1s)'], guard: 'never()' });
+    b.t(t, s, { triggers: ['other'] });
+    b.t(t, t, { triggers: ['later'], kind: 'internal', action: 'later()' });
+    const { Any } = await load({ 'Any.fsm': b.model });
+    const rec = recorder();
+    const clock = new FakeClock();
+    const m = new Any(rec.actions, { clock });
+    m.start();
+    m.dispatch('other');
+    assert.deepEqual(rec.take(), ['took']);
+    m.dispatch('later'); // deferred: all doesn't take it
+    assert.deepEqual(rec.take(), []);
+    clock.fire(); // the time event isn't received by all
+    assert.deepEqual(rec.take(), ['never']);
+    m.dispatch('go'); // named by its own transition
+    assert.deepEqual(rec.take(), ['later']);
+    assert.deepEqual(m.activeStates, ['T']);
+  });
+});
+
+// UML-CONFORMANCE.md, "Not defined by UML": what the generated code does where UML leaves it open.
+describe('semantics UML leaves undefined', () => {
+  /** Actions recording every call, where an action named in `sends` dispatches its events to the machine. */
+  function sender(sends: Record<string, string[]>, conditions: Record<string, boolean> = {}) {
+    const rec = recorder(conditions);
+    const box: { m?: any } = {};
+    const actions = new Proxy(rec.actions, {
+      get: (target, name) => {
+        if (typeof name === 'string' && sends[name]) {
+          return () => {
+            target[name]();
+            for (const e of sends[name]) box.m.dispatch(e);
+          };
+        }
+        return target[name];
+      },
+    });
+    return { rec, actions, box };
+  }
+
+  for (const kind of ['choice', 'junction'] as const) {
+    it(`several true guards on a ${kind}: the first true branch in file order, else last`, async () => {
+      const b = new ModelBuilder('Guards');
+      const s = b.state('S');
+      const x = b.state('X');
+      const y = b.state('Y');
+      const z = b.state('Z');
+      const p = b.vertex(kind);
+      b.init(s);
+      b.t(s, p, { triggers: ['e'] });
+      b.t(p, z, { guard: 'else' });
+      b.t(p, x, { guard: 'g1()' });
+      b.t(p, y, { guard: 'g2()' });
+      const { Guards } = await load({ 'Guards.fsm': b.model });
+      const m = new Guards(recorder({ g1: true, g2: true }).actions);
+      m.start();
+      m.dispatch('e');
+      assert.deepEqual(m.activeStates, ['X']);
+      const n = new Guards(recorder({ g2: true }).actions);
+      n.start();
+      n.dispatch('e');
+      assert.deepEqual(n.activeStates, ['Y']);
+    });
+  }
+
+  it('conflicting transitions of a state: the first enabled one in file order fires', async () => {
+    const b = new ModelBuilder('Conflict');
+    const s = b.state('S');
+    const x = b.state('X');
+    const y = b.state('Y');
+    b.init(s);
+    b.t(s, x, { triggers: ['e'], guard: 'a()' });
+    b.t(s, y, { triggers: ['e'], guard: 'b()' });
+    const { Conflict } = await load({ 'Conflict.fsm': b.model });
+    const m = new Conflict(recorder({ a: true, b: true }).actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(m.activeStates, ['X']);
+    const n = new Conflict(recorder({ b: true }).actions);
+    n.start();
+    n.dispatch('e');
+    assert.deepEqual(n.activeStates, ['Y']);
+  });
+
+  it('one event in orthogonal regions: the transitions fire in region order; of two leaving the state, the first', async () => {
+    const b = new ModelBuilder('Regions');
+    const o = b.state('O', 'r_root', { exit: 'exitO()' }, 2);
+    const a = b.state('A', 'O_r0');
+    const bb = b.state('B', 'O_r1');
+    const out1 = b.state('Out1');
+    const out2 = b.state('Out2');
+    b.init(o);
+    b.init(a, 'O_r0');
+    b.init(bb, 'O_r1');
+    b.t(a, out1, { triggers: ['e'], guard: 'ga()', action: 'fa()' });
+    b.t(bb, out2, { triggers: ['e'], guard: 'gb()', action: 'fb()' });
+    const { Regions } = await load({ 'Regions.fsm': b.model });
+    const rec = recorder({ ga: true, gb: true });
+    const m = new Regions(rec.actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['ga', 'gb', 'exitO', 'fa']);
+    assert.deepEqual(m.activeStates, ['Out1']);
+  });
+
+  it('simultaneous completion events: in the order their states completed, all before the next event', async () => {
+    const b = new ModelBuilder('Completions');
+    const idle = b.state('Idle');
+    b.state('P', 'r_root', {}, 2);
+    const a1 = b.state('A1', 'P_r0');
+    const a2 = b.state('A2', 'P_r0');
+    const b1 = b.state('B1', 'P_r1');
+    const b2 = b.state('B2', 'P_r1');
+    const fork = b.vertex('fork');
+    b.init(idle);
+    b.t(idle, fork, { triggers: ['go'], action: 'sendX()' });
+    b.t(fork, a1);
+    b.t(fork, b1);
+    b.t(a1, a2, { action: 'ca()' });
+    b.t(b1, b2, { action: 'cb()' });
+    b.t(a2, a2, { triggers: ['x'], kind: 'internal', action: 'xa()' });
+    b.t(b2, b2, { triggers: ['x'], kind: 'internal', action: 'xb()' });
+    const { Completions } = await load({ 'Completions.fsm': b.model });
+    const { rec, actions, box } = sender({ sendX: ['x'] });
+    const m = (box.m = new Completions(actions));
+    m.start();
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['sendX', 'ca', 'cb', 'xa', 'xb']);
+  });
+
+  it('order of events: first in, first out; an event sent from an action waits for its transition to end', async () => {
+    const b = new ModelBuilder('Queue');
+    const s = b.state('S');
+    const t = b.state('T');
+    const wrong = b.state('Wrong');
+    b.init(s);
+    b.t(s, t, { triggers: ['go'], action: 'sendAB()' });
+    b.t(s, wrong, { triggers: ['a'] });
+    b.t(t, t, { triggers: ['a'], kind: 'internal', action: 'fa()' });
+    b.t(t, t, { triggers: ['b'], kind: 'internal', action: 'fb()' });
+    b.t(t, t, { triggers: ['c'], kind: 'internal', action: 'fc()' });
+    const { Queue } = await load({ 'Queue.fsm': b.model });
+    const { rec, actions, box } = sender({ sendAB: ['a', 'b'], fa: ['c'] });
+    const m = (box.m = new Queue(actions));
+    m.start();
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['sendAB', 'fa', 'fb', 'fc']);
+    assert.deepEqual(m.activeStates, ['T']);
+  });
+
+  it('deferred events: in arrival order, after the completion events, before the other waiting events', async () => {
+    const b = new ModelBuilder('Deferred');
+    const busy = b.state('Busy', 'r_root', { deferrable: ['a', 'b'] });
+    const mid = b.state('Mid');
+    const idle = b.state('Idle');
+    b.init(busy);
+    b.t(busy, mid, { triggers: ['done'], action: 'sendC()' });
+    b.t(mid, idle, { action: 'mid()' });
+    b.t(mid, mid, { triggers: ['a'], kind: 'internal', action: 'tooEarly()' });
+    b.t(idle, idle, { triggers: ['a'], kind: 'internal', action: 'fa()' });
+    b.t(idle, idle, { triggers: ['b'], kind: 'internal', action: 'fb()' });
+    b.t(idle, idle, { triggers: ['c'], kind: 'internal', action: 'fc()' });
+    const { Deferred } = await load({ 'Deferred.fsm': b.model });
+    const { rec, actions, box } = sender({ sendC: ['c'] });
+    const m = (box.m = new Deferred(actions));
+    m.start();
+    m.dispatch('a');
+    m.dispatch('b');
+    assert.deepEqual(rec.take(), []);
+    m.dispatch('done');
+    assert.deepEqual(rec.take(), ['sendC', 'mid', 'fa', 'fb', 'fc']);
+  });
+
+  it("a state deferring an event has priority over an enclosing state's transition", async () => {
+    const b = new ModelBuilder('Enclosing');
+    const c = b.state('C', 'r_root', {}, 1);
+    const s = b.state('S', 'C_r0', { deferrable: ['e'] });
+    const s2 = b.state('S2', 'C_r0');
+    const out = b.state('Out');
+    b.init(c);
+    b.init(s, 'C_r0');
+    b.t(c, out, { triggers: ['e'] });
+    b.t(s, s2, { triggers: ['next'] });
+    const { Enclosing } = await load({ 'Enclosing.fsm': b.model });
+    const m = new Enclosing(recorder().actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(m.activeStates, ['C', 'S']);
+    m.dispatch('next'); // S2 doesn't defer e: C's transition takes it
+    assert.deepEqual(m.activeStates, ['Out']);
+  });
+
+  it('orthogonal regions are entered, and left, in region order', async () => {
+    const b = new ModelBuilder('Order');
+    const idle = b.state('Idle');
+    const p = b.state('P', 'r_root', { entry: 'enterP()', exit: 'exitP()' }, 2);
+    const a = b.state('A', 'P_r0', { entry: 'enterA()', exit: 'exitA()' });
+    const bb = b.state('B', 'P_r1', { entry: 'enterB()', exit: 'exitB()' });
+    b.init(idle);
+    b.init(a, 'P_r0');
+    b.init(bb, 'P_r1');
+    b.t(idle, p, { triggers: ['go'] });
+    b.t(p, idle, { triggers: ['leave'] });
+    const { Order } = await load({ 'Order.fsm': b.model });
+    const rec = recorder();
+    const m = new Order(rec.actions);
+    m.start();
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['enterP', 'enterA', 'enterB']);
+    m.dispatch('leave');
+    assert.deepEqual(rec.take(), ['exitA', 'exitB', 'exitP']);
+  });
+
+  it("fork: the branches' effects in file order, then the targets in region order", async () => {
+    const b = new ModelBuilder('Fork');
+    const idle = b.state('Idle');
+    b.state('P', 'r_root', { entry: 'enterP()' }, 2);
+    const a = b.state('A', 'P_r0', { entry: 'enterA()' });
+    const bb = b.state('B', 'P_r1', { entry: 'enterB()' });
+    const fork = b.vertex('fork');
+    b.init(idle);
+    b.t(idle, fork, { triggers: ['go'] });
+    b.t(fork, bb, { action: 'toB()' });
+    b.t(fork, a, { action: 'toA()' });
+    const { Fork } = await load({ 'Fork.fsm': b.model });
+    const rec = recorder();
+    const m = new Fork(rec.actions);
+    m.start();
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['toB', 'toA', 'enterP', 'enterA', 'enterB']);
+    assert.deepEqual(m.activeStates, ['P', 'A', 'B']);
+  });
+
+  it('an entry point with several transitions works as a fork', async () => {
+    const b = new ModelBuilder('EntryFork');
+    const idle = b.state('Idle');
+    const p = b.state('P', 'r_root', { entry: 'enterP()' }, 2);
+    const a = b.state('A', 'P_r0', { entry: 'enterA()' });
+    const bb = b.state('B', 'P_r1', { entry: 'enterB()' });
+    const ep = b.vertex('entryPoint', p, { name: 'in' });
+    b.init(idle);
+    b.t(idle, ep, { triggers: ['go'] });
+    b.t(ep, bb, { action: 'toB()' });
+    b.t(ep, a, { action: 'toA()' });
+    const { EntryFork } = await load({ 'EntryFork.fsm': b.model });
+    const rec = recorder();
+    const m = new EntryFork(rec.actions);
+    m.start();
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['enterP', 'toB', 'toA', 'enterA', 'enterB']);
+    assert.deepEqual(m.activeStates, ['P', 'A', 'B']);
+  });
+
+  it('protocol machines: deferred events, time events and completion transitions are no violation', async () => {
+    const b = new ModelBuilder('Session', 'protocol');
+    b.model.context = 'Session';
+    const idle = b.state('Idle');
+    const busy = b.state('Busy', 'r_root', { deferrable: ['open'] });
+    const cooling = b.state('Cooling');
+    b.init(idle);
+    b.t(idle, busy, { triggers: ['open'] });
+    b.t(busy, cooling, { triggers: ['after(1s)'] });
+    b.t(cooling, idle);
+    const { Session } = await load({ 'Session.fsm': b.model });
+    const rec = recorder();
+    const clock = new FakeClock();
+    const m = new Session(rec.actions, { clock });
+    m.start();
+    m.dispatch('open');
+    m.dispatch('open'); // deferred by Busy
+    clock.fire(); // Busy -> Cooling -> Idle, then the deferred open
+    assert.deepEqual(rec.take(), []);
+    assert.deepEqual(m.activeStates, ['Busy']);
+  });
+
+  it('protocol machines: an event that no transition names, only deferred, is allowed in every state', async () => {
+    const b = new ModelBuilder('Pinged', 'protocol');
+    b.model.context = 'Pinged';
+    const idle = b.state('Idle');
+    const busy = b.state('Busy', 'r_root', { deferrable: ['ping'] });
+    b.init(idle);
+    b.t(idle, busy, { triggers: ['open'] });
+    b.t(busy, idle, { triggers: ['close'] });
+    const { Pinged } = await load({ 'Pinged.fsm': b.model });
+    const rec = recorder();
+    const m = new Pinged(rec.actions);
+    m.start();
+    m.dispatch('ping');
+    m.dispatch('open');
+    m.dispatch('ping'); // deferred
+    m.dispatch('close'); // the deferred ping again, in Idle
+    assert.deepEqual(rec.take(), []);
+    assert.deepEqual(m.activeStates, ['Idle']);
+  });
+
+  it('protocol machines: after a false postcondition, the machine stays in the state it reached and goes on', async () => {
+    const b = new ModelBuilder('Lamp', 'protocol');
+    b.model.context = 'Lamp';
+    const off = b.state('Off');
+    const on = b.state('On');
+    b.init(off);
+    b.t(off, on, { triggers: ['press'], postcondition: 'isLit()' });
+    b.t(on, off, { triggers: ['press'] });
+    const { Lamp } = await load({ 'Lamp.fsm': b.model });
+    const rec = recorder();
+    const m = new Lamp(rec.actions);
+    m.start();
+    m.dispatch('press');
+    assert.deepEqual(rec.take(), ['isLit', '!postcondition: Off -> On (press)']);
+    assert.deepEqual(m.activeStates, ['On']);
+    m.dispatch('press');
+    assert.deepEqual(rec.take(), []);
+    assert.deepEqual(m.activeStates, ['Off']);
+  });
 });
 
 describe('tracing', () => {
