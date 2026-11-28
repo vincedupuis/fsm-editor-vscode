@@ -912,11 +912,27 @@ function chief(): FsmModel {
   return b.model;
 }
 
+/** A protocol machine whose completion and time event transitions are selected by their preconditions. */
+function selects(): FsmModel {
+  const b = new ModelBuilder('Selects', 'protocol');
+  b.model.context = 'Selects';
+  b.state('S1');
+  b.state('S2');
+  b.state('S3');
+  b.state('S4');
+  b.init('S1');
+  b.t('S1', 'S2', { triggers: ['go'] });
+  b.t('S2', 'S1', { triggers: ['back'] });
+  b.t('S2', 'S3', { precondition: 'ok()' });
+  b.t('S2', 'S4', { triggers: ['after(1s)'], precondition: 'late()' });
+  return b.model;
+}
+
 const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -1291,6 +1307,10 @@ describe('Boost.SML: semantics UML leaves undefined', () => {
 
   it('an entry point with several transitions works as a fork', check('EntryFork', ['start', 'e go', 'take => enterP,toB,toA,enterA,enterB', 'active => P,A,B']));
 
+  it(
+    "protocol machines: a completion or time event transition's precondition selects it, as a guard, never a violation",
+    check('Selects', ['start', 'e go', 'take => ok', 'active => S2', 'fire', 'take => late', 'active => S2', 'e back', 'set ok 1', 'e go', 'take => ok', 'active => S3']),
+  );
   it(
     'protocol machines: deferred events, time events and completion transitions are no violation',
     check('Session', ['start', 'e open', 'e open', 'fire', 'take => ', 'active => Busy']),

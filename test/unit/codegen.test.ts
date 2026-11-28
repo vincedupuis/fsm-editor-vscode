@@ -1273,6 +1273,36 @@ describe('semantics UML leaves undefined', () => {
     assert.deepEqual(m.activeStates, ['P', 'A', 'B']);
   });
 
+  it("protocol machines: a completion or time event transition's precondition selects it, as a guard, never a violation", async () => {
+    const b = new ModelBuilder('Selects', 'protocol');
+    b.model.context = 'Selects';
+    b.state('S1');
+    b.state('S2');
+    b.state('S3');
+    b.state('S4');
+    b.init('S1');
+    b.t('S1', 'S2', { triggers: ['go'] });
+    b.t('S2', 'S1', { triggers: ['back'] });
+    b.t('S2', 'S3', { precondition: 'ok()' });
+    b.t('S2', 'S4', { triggers: ['after(1s)'], precondition: 'late()' });
+    const { Selects } = await load({ 'Selects.fsm': b.model });
+    const rec = recorder();
+    const clock = new FakeClock();
+    const m = new Selects(rec.actions, { clock });
+    m.start();
+    m.dispatch('go'); // ok() is false: the completion transition is not taken
+    assert.deepEqual(rec.take(), ['ok']);
+    assert.deepEqual(m.activeStates, ['S2']);
+    clock.fire(); // late() is false: the time event's transition is not taken
+    assert.deepEqual(rec.take(), ['late']);
+    assert.deepEqual(m.activeStates, ['S2']);
+    m.dispatch('back');
+    rec.conditions.ok = true;
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['ok']);
+    assert.deepEqual(m.activeStates, ['S3']);
+  });
+
   it('protocol machines: deferred events, time events and completion transitions are no violation', async () => {
     const b = new ModelBuilder('Session', 'protocol');
     b.model.context = 'Session';

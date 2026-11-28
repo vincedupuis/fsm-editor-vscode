@@ -317,4 +317,6 @@ The choices `docs/UML-CONFORMANCE.md` describes under "Not defined by UML".
 
 ### Other triggers in a protocol state machine (14.4.3.2.4)
 - TypeScript: protocol machines: deferred events, time events and completion transitions are no violation
+- TypeScript: protocol machines: a completion or time event transition's precondition selects it, as a guard, never a violation
 - C++: protocol machines: deferred events, time events and completion transitions are no violation
+- C++: protocol machines: a completion or time event transition's precondition selects it, as a guard, never a violation
