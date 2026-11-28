@@ -105,6 +105,8 @@ export interface Loaded {
   model: FsmModel;
   name: string;
   points: ConnectionPointInfo[];
+  /** Every top-level region has an initial pseudostate: the machine can be started by default. */
+  defaultEntry: boolean;
   /** The submachine paths of the model, relative to its file (an old file's hrefs without their `#id`). */
   submachines: string[];
   /** An old (XMI) file, read as it is. */

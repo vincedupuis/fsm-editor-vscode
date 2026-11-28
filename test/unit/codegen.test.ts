@@ -345,7 +345,7 @@ describe('semantics', () => {
     assert.equal(m.isTerminated, true);
   });
 
-  it('a choice without an enabled branch throws', async () => {
+  it('a choice without [else] is refused: it could get stuck after leaving its source', async () => {
     const b = new ModelBuilder('Choice');
     const s = b.state('S');
     const x = b.state('X');
@@ -353,10 +353,67 @@ describe('semantics', () => {
     b.init(s);
     b.t(s, c, { triggers: ['e'] });
     b.t(c, x, { guard: 'ok()' });
-    const { Choice } = await load({ 'Choice.fsm': b.model });
-    const m = new Choice(recorder().actions);
+    await assert.rejects(load({ 'Choice.fsm': b.model }), /A choice needs an \[else\] branch/);
+  });
+
+  it('a state test in(S) holds while S is active', async () => {
+    const b = new ModelBuilder('Tests');
+    const o = b.state('O', 'r_root', {}, 2);
+    const a = b.state('A', 'O_r0');
+    const done = b.state('Done', 'O_r0');
+    const idle = b.state('Idle', 'O_r1');
+    const busy = b.state('Busy', 'O_r1');
+    b.init(o);
+    b.init(a, 'O_r0');
+    b.init(idle, 'O_r1');
+    b.t(a, done, { triggers: ['finish'], guard: '!in(Busy)' });
+    b.t(idle, busy, { triggers: ['work'] });
+    const { Tests } = await load({ 'Tests.fsm': b.model });
+    const m = new Tests(recorder().actions);
     m.start();
-    assert.throws(() => m.dispatch('e'), /no branch/);
+    m.dispatch('work');
+    m.dispatch('finish'); // Busy is active: refused
+    assert.deepEqual(m.activeStates, ['O', 'A', 'Busy']);
+  });
+
+  it('an exit point reached from several orthogonal regions waits for all of them, as a join', async () => {
+    const b = new ModelBuilder('Both');
+    const s = b.state('S', 'r_root', {}, 2);
+    const out = b.vertex('exitPoint', 'S', { name: 'out' });
+    const a1 = b.state('A1', 'S_r0');
+    const a2 = b.state('A2', 'S_r0');
+    const b1 = b.state('B1', 'S_r1');
+    const b2 = b.state('B2', 'S_r1');
+    const done = b.state('Done');
+    b.init(s);
+    b.init(a1, 'S_r0');
+    b.init(b1, 'S_r1');
+    b.t(a1, a2, { triggers: ['a'] });
+    b.t(b1, b2, { triggers: ['b'] });
+    b.t(a2, out, { action: 'fromA()' });
+    b.t(b2, out, { action: 'fromB()' });
+    b.t(out, done);
+    const { Both } = await load({ 'Both.fsm': b.model });
+    const rec = recorder();
+    const m = new Both(rec.actions);
+    m.start();
+    m.dispatch('a');
+    assert.deepEqual(m.activeStates, ['S', 'A2', 'B1']);
+    m.dispatch('b');
+    assert.deepEqual(rec.take(), ['fromA', 'fromB']);
+    assert.deepEqual(m.activeStates, ['Done']);
+  });
+
+  it('a machine without an initial pseudostate is started through its entry points only', async () => {
+    const b = new ModelBuilder('Points');
+    const a = b.state('A');
+    const p = b.vertex('entryPoint', 'r_root', { name: 'in' });
+    b.t(p, a);
+    const { Points } = await load({ 'Points.fsm': b.model });
+    const m = new Points(recorder().actions);
+    assert.equal('start' in m, false);
+    m.startAt('in');
+    assert.deepEqual(m.activeStates, ['A']);
   });
 
   it('do activities: the state completes when they end', async () => {
@@ -390,8 +447,9 @@ describe('semantics', () => {
     assert.deepEqual(m.activeStates, ['Done']);
   });
 
-  it('protocol machines check preconditions, postconditions and invariants', async () => {
+  it('protocol machines check preconditions, postconditions and invariants, and report an event no transition takes', async () => {
     const b = new ModelBuilder('Door', 'protocol');
+    b.model.context = 'DoorController';
     const closed = b.state('Closed', 'r_root', { invariant: 'isClosed()' });
     const open = b.state('Open');
     b.init(closed);
@@ -410,10 +468,14 @@ describe('semantics', () => {
     rec.conditions.isClosed = false;
     m.dispatch('close');
     assert.deepEqual(rec.take(), ['isClosed', '!invariant: Closed']);
+    rec.conditions.isClosed = true;
+    m.dispatch('close'); // no transition of Closed takes it: protocol violation
+    assert.deepEqual(rec.take(), ['!precondition: close', 'isClosed']);
   });
 
   it("protocol machines select a branch by its precondition, and check the branch's postcondition", async () => {
     const b = new ModelBuilder('Valve', 'protocol');
+    b.model.context = 'Valve';
     const closed = b.state('Closed');
     const wide = b.state('Wide');
     const ajar = b.state('Ajar');
@@ -606,8 +668,8 @@ describe('templates', () => {
   const written = async (template: string) => {
     const b = new ModelBuilder('M');
     b.init(b.state('A'));
-    b.state('B');
-    b.state('C');
+    b.t('A', b.state('B'), { triggers: ['b'] });
+    b.t('A', b.state('C'), { triggers: ['c'] });
     return (await generate({ 'M.fsm': b.model }, template)).files.map((f) => [f.path, f.content]);
   };
 

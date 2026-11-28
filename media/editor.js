@@ -438,8 +438,11 @@
     return activityItems(v).flatMap((l) => commentLines(l.text, v.w - 16).map((text) => ({ text, color: l.color })));
   }
 
+  /** A protocol state's invariant is shown under its name, in square brackets (UML 14.4.4.1); another state's below it, in braces. */
+  const invariantInside = (v) => !!v.invariant && model.kind === 'protocol';
+
   function headerHeight(v) {
-    let h = NAME_H + (v.stereotype ? 12 : 0);
+    let h = NAME_H + (v.stereotype ? 12 : 0) + (invariantInside(v) ? 12 : 0);
     const n = activityRows(v).length;
     if (n) h += n * LINE_H + 6;
     return h;
@@ -692,6 +695,12 @@
     if (isInside(g, s.id)) {
       start = borderPoint(s, pts[0] || center(g));
       end = clip(g, pts.length ? pts[pts.length - 1] : start);
+      // UML 14.2.4.9: an external transition leaves its source's border before coming back inside; a local one
+      // starts on the border, inside.
+      if (t.kind !== 'local') {
+        const hook = outwardHook(s, start, pts[0] || end);
+        return [start, ...hook, ...pts, pts.length ? end : clip(g, hook[1])];
+      }
     } else if (isInside(s, g.id)) {
       end = borderPoint(g, pts.length ? pts[pts.length - 1] : center(s));
       start = clip(s, pts[0] || end);
@@ -700,6 +709,28 @@
       end = clip(g, pts.length ? pts[pts.length - 1] : center(s));
     }
     return [start, ...pts, end];
+  }
+
+  /** How far an external transition into its source's inside goes out of the border, and along it. */
+  const HOOK = 16;
+
+  /**
+   * The two corners of an external transition from a composite state `s` to what it contains: out of the border
+   * at `start`, then along it towards `next` (the next point inside), from where it goes back in.
+   */
+  function outwardHook(s, start, next) {
+    const vertical = start.x === s.x || start.x === s.x + s.w;
+    const out = vertical ? { x: start.x === s.x ? -1 : 1, y: 0 } : { x: 0, y: start.y === s.y ? -1 : 1 };
+    const along = vertical ? { x: 0, y: next.y >= start.y ? 1 : -1 } : { x: next.x >= start.x ? 1 : -1, y: 0 };
+    const a = { x: start.x + out.x * HOOK, y: start.y + out.y * HOOK };
+    return [a, { x: a.x + along.x * HOOK, y: a.y + along.y * HOOK }];
+  }
+
+  /** The number of points `route` adds after its start that aren't bend points of `t` (an outward hook's corners). */
+  function hookLength(t) {
+    const s = V.get(t.source);
+    const g = V.get(t.target);
+    return s && g && s !== g && t.kind !== 'local' && t.kind !== 'internal' && isInside(g, s.id) ? 2 : 0;
   }
 
   function polylineMid(pts) {
@@ -865,16 +896,23 @@
         s += `<rect class="shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"${st}/>`;
         const title = shown(v.name) + (v.submachine ? ` : ${machineLabel(v.submachine)}` : '');
         const centered = !regions.length && !lines.length;
+        const inv = invariantInside(v);
+        const invText = inv ? `[${v.invariant}]` : '';
+        // Centered, the name (and its stereotype) move up to make room for the invariant under it.
+        const up = centered && inv ? 6 : 0;
         let ty = y + 16;
         if (v.stereotype) {
-          s += textLine(cx, y + (centered ? h / 2 - 4 : 13), 'stereo', `«${v.stereotype}»`, 'middle', c);
+          s += textLine(cx, y + (centered ? h / 2 - 4 - up : 13), 'stereo', `«${v.stereotype}»`, 'middle', c);
           ty += 12;
         }
         if (centered) {
-          s += textLine(cx, y + h / 2 + (v.stereotype ? 10 : 4), 'name', title, 'middle', c);
+          const ny = y + h / 2 + (v.stereotype ? 10 : 4) - up;
+          s += textLine(cx, ny, 'name', title, 'middle', c);
+          if (inv) s += textLine(cx, ny + 12, 'invariant', invText, 'middle', itemColor(v, 'invariant'));
         } else {
           s += textLine(cx, ty, 'name', title, 'middle', c);
-          let ly = y + NAME_H + (v.stereotype ? 12 : 0);
+          if (inv) s += textLine(cx, ty + 12, 'invariant', invText, 'middle', itemColor(v, 'invariant'));
+          let ly = y + NAME_H + (v.stereotype ? 12 : 0) + (inv ? 12 : 0);
           if (lines.length) {
             s += `<line class="sep" x1="${x}" y1="${ly}" x2="${x + w}" y2="${ly}"${sepSt}/>`;
             for (const l of lines) {
@@ -906,7 +944,7 @@
           s += `<rect class="stroke" x="${gx + 13}" y="${gy}" width="8" height="6" rx="2"${glyphSt}/>`;
           s += `<line class="stroke" x1="${gx + 8}" y1="${gy + 3}" x2="${gx + 13}" y2="${gy + 3}"${glyphSt}/>`;
         }
-        if (v.invariant) s += textLine(x + 4, y + h + 14, 'invariant', `{${v.invariant}}`, 'start', itemColor(v, 'invariant'));
+        if (v.invariant && !inv) s += textLine(x + 4, y + h + 14, 'invariant', `{${v.invariant}}`, 'start', itemColor(v, 'invariant'));
         break;
       }
       case 'final':
@@ -1411,7 +1449,7 @@ text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f1f1
     };
     for (const v of model.vertices) {
       addP(v.x, v.y);
-      addP(v.x + v.w, v.y + v.h + (v.invariant || (shown(v.name) && v.type !== 'state') ? 16 : 0));
+      addP(v.x + v.w, v.y + v.h + ((v.invariant && !invariantInside(v)) || (shown(v.name) && v.type !== 'state') ? 16 : 0));
     }
     for (const t of model.transitions) {
       const pts = route(t);
@@ -2162,12 +2200,12 @@ ${scene(true)}
     const external = !s || s.type !== 'entryPoint';
     return ['external', 'local', 'internal'].filter((k) => k === (t.kind || 'external') || (k === 'external' && external) || (k === 'local' && local) || (k === 'internal' && !!s && s.type === 'state'));
   }
-  /** May a transition from `s` to `g` be local: from a composite state or an entry point to what it contains? */
+  /** May a transition from `s` to `g` be local: from a composite state or an entry point to what it contains (not to the state itself)? */
   function localOk(s, g) {
     // The machine's own entry point: everything is inside the machine.
     if (s && s.type === 'entryPoint' && !V.has(s.parent)) return !!g;
     const container = s && (s.type === 'entryPoint' ? s.parent : s.id);
-    return !!s && ((s.type === 'state' && (s.regions || []).length > 0) || s.type === 'entryPoint') && !!g && (g === s || isInside(g, container));
+    return !!s && ((s.type === 'state' && (s.regions || []).length > 0) || s.type === 'entryPoint') && !!g && isInside(g, container);
   }
   const ELSE_ONLY = '[else] is only allowed on transitions leaving a choice or junction.';
   /** A comment's anchor to the state machine itself (which has no id of its own). */
@@ -3059,7 +3097,8 @@ ${scene(true)}
   function addWaypoint(t, p) {
     const pts = route(t);
     if (!pts) return;
-    if (!t.points || !t.points.length) t.points = pts.slice(1, -1).map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) }));
+    const hook = hookLength(t);
+    if (!t.points || !t.points.length) t.points = pts.slice(1 + hook, -1).map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) }));
     const full = route(t);
     let best = 0;
     let bestD = Infinity;
@@ -3070,7 +3109,8 @@ ${scene(true)}
         best = i;
       }
     }
-    t.points.splice(best, 0, { x: snap(p.x), y: snap(p.y) });
+    // A segment of the hook (or the one leaving it) puts the new point first.
+    t.points.splice(Math.max(0, best - hook), 0, { x: snap(p.x), y: snap(p.y) });
     selection = new Set([t.id]);
     commit({ props: true });
   }

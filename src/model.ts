@@ -161,6 +161,13 @@ export function machineConnectionPoints(model: FsmModel): ConnectionPointInfo[] 
     .map((v) => ({ id: v.name, name: v.name, kind: v.type === 'entryPoint' ? 'entry' : 'exit' }));
 }
 
+/** Whether the machine can be started by default: an initial pseudostate in every top-level region that holds states. */
+export function hasDefaultEntry(model: FsmModel): boolean {
+  return model.regions.every(
+    (r) => model.vertices.some((v) => v.parent === r.id && v.type === 'initial') || !model.vertices.some((v) => v.parent === r.id && (v.type === 'state' || v.type === 'final')),
+  );
+}
+
 /** A state machine found in the workspace that submachine states can reference. */
 export interface MachineInfo {
   /** Path relative to the referencing file, e.g. `Payment.fsm`. */
@@ -168,10 +175,12 @@ export interface MachineInfo {
   name: string;
   file: string;
   points: ConnectionPointInfo[];
+  /** It can be started by default (`hasDefaultEntry`). */
+  defaultEntry: boolean;
 }
 
 /** What is known about the machines referenced by submachine states, keyed by href. */
-export type SubmachineInfo = Record<string, { found: boolean; name?: string; file?: string; points: ConnectionPointInfo[] }>;
+export type SubmachineInfo = Record<string, { found: boolean; name?: string; file?: string; points: ConnectionPointInfo[]; defaultEntry?: boolean }>;
 
 export function defaultModel(name = 'StateMachine', kind: FsmModel['kind'] = 'behavioral'): FsmModel {
   return {

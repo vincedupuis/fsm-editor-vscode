@@ -101,7 +101,6 @@ function local(): FsmModel {
   b.init(c1, 'C_r0');
   b.t(c, 'C2', { triggers: ['local'], kind: 'local' });
   b.t(c, c1, { triggers: ['external'] });
-  b.t(c, c, { triggers: ['reset'], kind: 'local', action: 'resetC()' });
   return b.model;
 }
 
@@ -178,17 +177,6 @@ function term(): FsmModel {
   return b.model;
 }
 
-function choice(): FsmModel {
-  const b = new ModelBuilder('Choice');
-  const s = b.state('S');
-  const x = b.state('X');
-  const c = b.vertex('choice');
-  b.init(s);
-  b.t(s, c, { triggers: ['e'] });
-  b.t(c, x, { guard: 'ok()' });
-  return b.model;
-}
-
 function work(): FsmModel {
   const b = new ModelBuilder('Work');
   const w = b.state('Working', 'r_root', { doActivity: 'crunch()' });
@@ -200,6 +188,7 @@ function work(): FsmModel {
 
 function door(): FsmModel {
   const b = new ModelBuilder('Door', 'protocol');
+  b.model.context = 'DoorController';
   const closed = b.state('Closed', 'r_root', { invariant: 'isClosed()' });
   const open = b.state('Open');
   b.init(closed);
@@ -376,7 +365,7 @@ const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), choice(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -511,7 +500,7 @@ describe('Boost.SML: semantics', () => {
 
   it(
     'local transitions do not leave their composite state; external ones do',
-    check('Local', ['start', 'clear', 'e local', 'take => exitC1,enterC2', 'e external', 'take => exitC,enterC', 'active => C,C1', 'e reset', 'take => exitC1,resetC', 'active => C,C1']),
+    check('Local', ['start', 'clear', 'e local', 'take => exitC1,enterC2', 'e external', 'take => exitC,enterC', 'active => C,C1']),
   );
 
   it('shallow history restores one level', check('ShallowHistory', ['start', 'e next', 'e leave', 'e back', 'active => C,D,D1']));
@@ -542,12 +531,10 @@ describe('Boost.SML: semantics', () => {
 
   it('terminate stops the machine at once, without exit behaviors', check('Term', ['start', 'e kill', 'e ping', 'take => onTerminate', 'terminated => 1']));
 
-  it('a choice without an enabled branch throws', check('Choice', ['start', 'e e => throw: Choice: no branch of the choice in Root can be taken.']));
-
   it('do activities: the state completes when they end', check('Work', ['start', 'active => Working', 'done crunch', 'take => startCrunch,stopCrunch', 'active => Done']));
 
   it(
-    'protocol machines check preconditions, postconditions and invariants',
+    'protocol machines check preconditions, postconditions and invariants, and report an event no transition takes',
     check('Door', [
       'set isClosed 1',
       'start',
@@ -560,6 +547,9 @@ describe('Boost.SML: semantics', () => {
       'set isClosed 0',
       'e close',
       'take => isClosed,!invariant: Closed',
+      'set isClosed 1',
+      'e close',
+      'take => !precondition: close,isClosed',
     ]),
   );
 
@@ -641,7 +631,6 @@ describe('Boost.SML: warnings and errors', () => {
       "Fork 'fork': Boost.SML has no forks; transitions to it enter the composite state, whose initial pseudostates lead to the fork's targets",
       "Join 'join': Boost.SML has no joins; the completion of each source checks that the others have completed, then the composite state is left through an internal event",
       "Transition 'C -> C2 (local)': Boost.SML has no local transitions; it is written as a transition of each state of C's region, which leaves the active substate but not C",
-      "Transition 'C -> C (reset)': Boost.SML has no local transitions; it is written as a transition of each state of C's region, which leaves the active substate but not C",
       "Transition 'A -> Deep (dive)': Boost.SML has no transitions into a composite state's inside; it enters C, whose initial pseudostate leads on to D",
       "Transition 'Deep -> A (surface)': Boost.SML has no transitions out of a composite state's inside; Deep takes the event and C is left through an internal event",
       "Transition 'Deep -> C0 (up)': Boost.SML has no transitions out of a composite state's inside; Deep takes the event and D is left through an internal event",
@@ -772,7 +761,7 @@ describe('Boost.SML: warnings and errors', () => {
     b.init(p);
     b.init(x, 'P_r0');
     b.init('Y', 'P_r1');
-    b.t(p, p, { triggers: ['offer'], kind: 'local', action: 'go()' });
+    b.t(p, x, { triggers: ['offer'], kind: 'local', action: 'go()' });
     b.t(x, x, { triggers: ['e'], guard: 'go()' });
     await assert.rejects(generateSml({ 'Bad.fsm': b.model }), (e: Error & { issues?: { message: string }[] }) => {
       assert.deepEqual(
@@ -780,7 +769,7 @@ describe('Boost.SML: warnings and errors', () => {
         [
           "Event 'offer': its method offer() clashes with a method of the generated class Bad; rename the event",
           "'go' is called both as a behavior and as a condition: in C++ it would be two methods go() returning void and bool; rename one of them",
-          "Transition 'P -> P (offer)': Boost.SML has no local transitions, and P has several regions, which a transition of one region cannot leave together",
+          "Transition 'P -> X (offer)': Boost.SML has no local transitions, and P has several regions, which a transition of one region cannot leave together",
         ],
       );
       return true;
