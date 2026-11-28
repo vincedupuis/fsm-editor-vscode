@@ -134,7 +134,7 @@ function points(): FsmModel {
   b.init(other, 'C_r0');
   b.t(a, ep, { triggers: ['go'] });
   b.t(ep, inner, { action: 'viaIn()' });
-  b.t(inner, xp, { triggers: ['quit'] });
+  b.t(inner, xp, { triggers: ['quit'], action: 'viaQuit()' });
   b.t(xp, after, { action: 'viaOut()' });
   return b.model;
 }
@@ -364,12 +364,12 @@ function entryMachine(): FsmModel {
 /** An exit point reached from two orthogonal regions, as a join. */
 function both(): FsmModel {
   const b = new ModelBuilder('Both');
-  const s = b.state('S', 'r_root', {}, 2);
+  const s = b.state('S', 'r_root', { exit: 'exitS()' }, 2);
   const out = b.vertex('exitPoint', s, { name: 'out' });
   const a1 = b.state('A1', 'S_r0');
-  const a2 = b.state('A2', 'S_r0');
+  const a2 = b.state('A2', 'S_r0', { exit: 'leaveA2()' });
   const b1 = b.state('B1', 'S_r1');
-  const b2 = b.state('B2', 'S_r1');
+  const b2 = b.state('B2', 'S_r1', { exit: 'leaveB2()' });
   const done = b.state('Done');
   b.init(s);
   b.init(a1, 'S_r0');
@@ -603,11 +603,67 @@ function lamp(): FsmModel {
   return b.model;
 }
 
+/** A terminate in one region of P: the source is left; the other region's do activity is aborted, without its exit. */
+function termAbort(): FsmModel {
+  const b = new ModelBuilder('TermAbort');
+  const p = b.state('P', 'r_root', { exit: 'leaveP()' }, 2);
+  const s = b.state('S', 'P_r0', { exit: 'leaveS()', doActivity: 'crunch()' });
+  const r = b.state('R', 'P_r1', { exit: 'leaveR()', doActivity: 'spin()' });
+  const t = b.vertex('terminate', 'P_r0');
+  b.init(p);
+  b.init(s, 'P_r0');
+  b.init(r, 'P_r1');
+  b.t(s, t, { triggers: ['kill'], action: 'fx()' });
+  return b.model;
+}
+
+/** A submachine left through its exit point: the exit reference's branches, with [else]. */
+function leaver(): FsmModel {
+  const b = new ModelBuilder('Leaver');
+  const w = b.state('W');
+  const done = b.vertex('exitPoint', 'r_root', { name: 'done' });
+  b.init(w);
+  b.t(w, done, { triggers: ['finish'], action: 'inner()' });
+  return b.model;
+}
+
+function leaveHost(): FsmModel {
+  const b = new ModelBuilder('LeaveHost');
+  b.state('Idle');
+  b.init('Idle');
+  b.state('Run', 'r_root', { submachine: 'Leaver.fsm', exit: 'exitRun()' });
+  b.state('Good');
+  b.state('Other');
+  b.vertex('connectionPointRef', 'Run', { id: 'Run_done', ref: 'done', pointKind: 'exit' });
+  b.t('Idle', 'Run', { triggers: ['go'] });
+  b.t('Run_done', 'Good', { guard: 'ok()', action: 'toGood()' });
+  b.t('Run_done', 'Other', { guard: 'else', action: 'toOther()' });
+  b.t('Good', 'Run', { triggers: ['go'] });
+  b.t('Other', 'Run', { triggers: ['go'] });
+  return b.model;
+}
+
+/** One event in two regions: the guard of the second is evaluated before the first region's transition fires. */
+function guardsFirst(): FsmModel {
+  const b = new ModelBuilder('GuardsFirst');
+  const p = b.state('P', 'r_root', {}, 2);
+  const a = b.state('A', 'P_r0');
+  const a2 = b.state('A2', 'P_r0');
+  const c = b.state('B', 'P_r1');
+  const c2 = b.state('B2', 'P_r1');
+  b.init(p);
+  b.init(a, 'P_r0');
+  b.init(c, 'P_r1');
+  b.t(a, a2, { triggers: ['e'], action: 'open()' });
+  b.t(c, c2, { triggers: ['e'], guard: 'isOpen()' });
+  return b.model;
+}
+
 const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -749,7 +805,7 @@ describe('Boost.SML: semantics', () => {
 
   it('deep history restores every level', check('DeepHistory', ['start', 'e next', 'e leave', 'e back', 'active => C,D,D2']));
 
-  it('entry and exit points of a composite state', check('Points', ['start', 'e go', 'take => enterC,viaIn,inner', 'active => C,Inner', 'e quit', 'take => exitC,viaOut', 'active => After']));
+  it('entry and exit points of a composite state', check('Points', ['start', 'e go', 'take => enterC,viaIn,inner', 'active => C,Inner', 'e quit', 'take => viaQuit,exitC,viaOut', 'active => After']));
 
   it(
     'transitions into and out of nested states',
@@ -771,7 +827,12 @@ describe('Boost.SML: semantics', () => {
 
   it('self transitions leave and re-enter; internal transitions do not', check('Self', ['start', 'clear', 'e self', 'take => out,fx,in', 'e internal', 'take => fx']));
 
-  it('terminate stops the machine at once, without exit behaviors', check('Term', ['start', 'e kill', 'e ping', 'take => onTerminate', 'terminated => 1']));
+  it('terminate: the source is left, then the machine stops', check('Term', ['start', 'e kill', 'e ping', 'take => leaveS,onTerminate', 'terminated => 1']));
+
+  it(
+    'terminate: the do activities of the states still active are aborted, without their exits',
+    check('TermAbort', ['start', 'take => startCrunch,startSpin', 'e kill', 'take => stopCrunch,leaveS,fx,stopSpin,onTerminate', 'terminated => 1']),
+  );
 
   it('do activities: the state completes when they end', check('Work', ['start', 'active => Working', 'done crunch', 'take => startCrunch,stopCrunch', 'active => Done']));
 
@@ -800,7 +861,7 @@ describe('Boost.SML: semantics', () => {
     check('Keywords', ['start', 'take => delete_,ready', 'active => default_', 'e union_', 'take => new_', 'pending => 1500', 'fire', 'take => class_', 'finished => 1']),
   );
 
-  it('effects between the exits of several levels', check('Hops', ['start', 'take => enterC1,enterC2', 'e go', 'take => exitS,exitC2,e1,exitC1,e2,e3,enterT', 'active => T']));
+  it('effects between the exits of several levels', check('Hops', ['start', 'take => enterC1,enterC2', 'e go', 'take => exitS,e1,exitC2,e2,exitC1,e3,enterT', 'active => T']));
 
   it(
     'completion of a composite state, initial effects, several triggers, invariant',
@@ -846,7 +907,17 @@ describe('Boost.SML: semantics', () => {
     'stop leaves every state; resume re-enters them',
     check('Nested', ['start', 'e dive', 'clear', 'stop', 'take => exitDeep,exitD,exitC', 'active => ', 'resume', 'take => enterC,enterD,enterDeep', 'active => C,D,Deep']),
   );
-  it('an exit point reached from several orthogonal regions waits for all of them, as a join', check('Both', ['start', 'e a', 'active => S,A2,B1', 'e b', 'take => fromA,fromB', 'active => Done']));
+  it('an exit point reached from several orthogonal regions waits for all of them, as a join', check('Both', ['start', 'e a', 'active => S,A2,B1', 'e b', 'take => fromA,fromB,leaveA2,leaveB2,exitS', 'active => Done']));
+
+  it(
+    "an exit reference's branches are taken after the submachine left, [else] when no guard holds",
+    check('LeaveHost', ['start', 'e go', 'e finish', 'take => Run.inner,ok,ok,exitRun,toOther', 'active => Other', 'set ok 1', 'e go', 'e finish', 'take => Run.inner,ok,exitRun,toGood', 'active => Good']),
+  );
+
+  it(
+    'one event in several regions: every guard is evaluated before any transition fires',
+    check('GuardsFirst', ['start', 'set isOpen 0', 'e e', 'take => isOpen,open', 'active => P,A2,B']),
+  );
 
   it('a state test in(S) holds while S is active', check('Tests', ['start', 'e work', 'e finish', 'active => O,A,Busy', 'e rest', 'e finish', 'active => O,Done,Idle']));
 
@@ -1052,7 +1123,7 @@ describe('Boost.SML: warnings and errors', () => {
     ]);
   });
 
-  it('warns when orthogonal regions react to the same event with guards', async () => {
+  it('does not warn when orthogonal regions react to the same event with guards: the guards are evaluated first', async () => {
     const b = new ModelBuilder('Ortho');
     const p = b.state('P', 'r_root', {}, 2);
     b.init(p);
@@ -1061,9 +1132,7 @@ describe('Boost.SML: warnings and errors', () => {
     b.t('X', 'X', { triggers: ['e'], kind: 'internal', action: 'fx()' });
     b.t('Y', 'Y', { triggers: ['e'], kind: 'internal', guard: 'g()' });
     const { warnings } = await generateSml({ 'Ortho.fsm': b.model });
-    assert.deepEqual(warnings, [
-      "In P, several regions react to 'e': Boost.SML fires their transitions one region after the other, so the guards of a later region are evaluated after the transitions of the earlier ones fired",
-    ]);
+    assert.deepEqual(warnings, []);
   });
 
   it('refuses what Boost.SML cannot run, and names that would not compile', async () => {

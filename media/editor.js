@@ -309,7 +309,9 @@
 
   /** Parses "t1, t2 [guard] / action" (or "[pre] t / [post]" for protocol machines). */
   /** May transitions leaving `source` use the [else] guard? */
-  const allowsElse = (source) => !!source && (source.type === 'choice' || source.type === 'junction');
+  /** Are the transitions leaving `source` branches, which may have [else]: of a choice, a junction, an exit point or an exit reference? */
+  const allowsElse = (source) =>
+    !!source && (source.type === 'choice' || source.type === 'junction' || source.type === 'exitPoint' || (source.type === 'connectionPointRef' && source.pointKind === 'exit'));
 
   // ---------------------------------------------------------------- grammar
   /**
@@ -2207,7 +2209,7 @@ ${scene(true)}
     const container = s && (s.type === 'entryPoint' ? s.parent : s.id);
     return !!s && ((s.type === 'state' && (s.regions || []).length > 0) || s.type === 'entryPoint') && !!g && isInside(g, container);
   }
-  const ELSE_ONLY = '[else] is only allowed on transitions leaving a choice or junction.';
+  const ELSE_ONLY = '[else] is only allowed on the branches of a choice, junction, exit point or exit reference.';
   /** A comment's anchor to the state machine itself (which has no id of its own). */
   const MACHINE = '';
   /** Every region: the machine's and its states'. */
@@ -2226,9 +2228,9 @@ ${scene(true)}
     if (v && v.type === 'state' && (v.regions || []).length && inRegionArea(v, p)) return regionRects(v).find((r) => inRect(r, p))?.id ?? id;
     return id || MACHINE;
   }
-  /** Does another branch of choice or junction `s` than `t` have [else] (its guard, or in a protocol machine its precondition)? */
+  /** Does another branch of `s` (a choice, junction, exit point or exit reference) than `t` have [else] (its guard, or in a protocol machine its precondition)? */
   const elseTaken = (s, t) => model.transitions.some((x) => x !== t && x.source === s.id && ((model.kind === 'protocol' ? x.precondition : x.guard) || '').trim() === 'else');
-  const elseTakenMessage = (s) => `This ${TYPE_LABEL[s.type].toLowerCase()} already has an [else] branch.`;
+  const elseTakenMessage = (s) => `This ${s.type === 'connectionPointRef' ? 'exit reference' : TYPE_LABEL[s.type].toLowerCase()} already has an [else] branch.`;
   /** The transitions leaving an entry or exit point that break its rule (inside its state; outside it), with the message. */
   function pointViolations() {
     const out = new Map();
@@ -4375,7 +4377,8 @@ ${scene(true)}
     for (const el of toolboxEl.querySelectorAll('.tb-item')) el.hidden = !toolAllowed(el.getAttribute('data-tool'));
     if (tool && !toolAllowed(tool)) setTool(null);
     if (zoomLabel) zoomLabel.textContent = `${Math.round(view.zoom * 100)}%`;
-    if (titleLabel && model) titleLabel.textContent = `${model.kind === 'protocol' ? '{protocol} ' : ''}${model.name || 'State machine'}`;
+    // UML 14.4.4.1: the keyword «protocol» next to a protocol state machine's name.
+    if (titleLabel && model) titleLabel.textContent = `${model.name || 'State machine'}${model.kind === 'protocol' ? ' «protocol»' : ''}`;
   }
 
   function renderStatus() {

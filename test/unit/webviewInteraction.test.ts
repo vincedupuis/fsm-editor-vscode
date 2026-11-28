@@ -432,6 +432,7 @@ describe('webview: properties panel', () => {
       { name: 'c*', type: 'choice', transitions: [{ type: 'external', precondition: 'ok()', target: 'B' }, { type: 'external', target: 'A' }] },
       { name: 'B', type: 'state' },
     ], { type: 'protocol', initial: { target: 'A' } }));
+    assert.equal(await view.page.locator('.title').textContent(), 'M «protocol»', 'the keyword after the name (UML 14.4.4.1)');
     const tool = (id: string) => view.page.locator(`#toolbox .tb-item[data-tool="${id}"]`);
     assert.equal(await tool('shallowHistory').isVisible(), false, 'no shallow history tool');
     assert.equal(await tool('deepHistory').isVisible(), false, 'no deep history tool');
@@ -454,6 +455,26 @@ describe('webview: properties panel', () => {
     n = view.edits.length;
     await fill(view, 'Precondition', 'else');
     assert.equal((await view.nextEdit(n)).transitions.find((t) => t.id === 'c*#2')!.precondition, 'else', 'else on a branch');
+    await view.close();
+  });
+
+  it("takes [else] on the branches of a state's exit point", async () => {
+    const view = await Webview.open(machine([
+      {
+        name: 'S',
+        type: 'state',
+        initial: { target: 'A' },
+        points: [{ name: 'out', type: 'exitPoint', transitions: [{ type: 'external', guard: 'ok()', target: 'B' }, { type: 'external', target: 'C' }] }],
+        elements: [{ name: 'A', type: 'state', transitions: [{ type: 'external', trigger: 'go', target: 'S.out' }] }],
+      },
+      { name: 'B', type: 'state' },
+      { name: 'C', type: 'state' },
+    ], { initial: { target: 'S' } }));
+    const branch = view.model.transitions.find((t) => t.target === named(view.model, 'C').id)!;
+    await view.select(branch.id);
+    const n = view.edits.length;
+    await fill(view, 'Guard', 'else');
+    assert.equal((await view.nextEdit(n)).transitions.find((t) => t.id === branch.id)!.guard, 'else');
     await view.close();
   });
 

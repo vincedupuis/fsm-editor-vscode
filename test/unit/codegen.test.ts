@@ -297,7 +297,7 @@ describe('semantics', () => {
     b.init(other, 'C_r0');
     b.t(a, ep, { triggers: ['go'] });
     b.t(ep, inner, { action: 'viaIn()' });
-    b.t(inner, xp, { triggers: ['quit'] });
+    b.t(inner, xp, { triggers: ['quit'], action: 'viaQuit()' });
     b.t(xp, after, { action: 'viaOut()' });
     const { Points } = await load({ 'Points.fsm': b.model });
     const rec = recorder();
@@ -307,8 +307,102 @@ describe('semantics', () => {
     assert.deepEqual(rec.take(), ['enterC', 'viaIn', 'inner']);
     assert.deepEqual(m.activeStates, ['C', 'Inner']);
     m.dispatch('quit');
-    assert.deepEqual(rec.take(), ['exitC', 'viaOut']);
+    // UML 14.2.3.4.6: the state is exited between the actions of the transitions entering and leaving the point.
+    assert.deepEqual(rec.take(), ['viaQuit', 'exitC', 'viaOut']);
     assert.deepEqual(m.activeStates, ['After']);
+  });
+
+  it('exit points of several levels: each state is exited after the action entering its point', async () => {
+    const b = new ModelBuilder('Hops');
+    const c1 = b.state('C1', 'r_root', { entry: 'enterC1()', exit: 'exitC1()' }, 1);
+    const c2 = b.state('C2', 'C1_r0', { entry: 'enterC2()', exit: 'exitC2()' }, 1);
+    const s = b.state('S', 'C2_r0', { exit: 'exitS()' });
+    const t = b.state('T', 'r_root', { entry: 'enterT()' });
+    const x2 = b.vertex('exitPoint', c2, { name: 'x2' });
+    const x1 = b.vertex('exitPoint', c1, { name: 'x1' });
+    b.init(c1);
+    b.init(c2, 'C1_r0');
+    b.init(s, 'C2_r0');
+    b.t(s, x2, { triggers: ['go'], action: 'e1()' });
+    b.t(x2, x1, { action: 'e2()' });
+    b.t(x1, t, { action: 'e3()' });
+    const { Hops } = await load({ 'Hops.fsm': b.model });
+    const rec = recorder();
+    const m = new Hops(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['exitS', 'e1', 'exitC2', 'e2', 'exitC1', 'e3', 'enterT']);
+  });
+
+  it("an exit reference's branches are taken after the submachine left, [else] when no guard holds", async () => {
+    const sub = new ModelBuilder('Leaver');
+    sub.state('W');
+    sub.init('W');
+    sub.t('W', sub.vertex('exitPoint', 'r_root', { name: 'done' }), { triggers: ['finish'], action: 'inner()' });
+    const top = new ModelBuilder('LeaveHost');
+    top.state('Idle');
+    top.init('Idle');
+    top.state('Run', 'r_root', { submachine: 'Leaver.fsm', exit: 'exitRun()' });
+    top.state('Good');
+    top.state('Other');
+    top.vertex('connectionPointRef', 'Run', { id: 'Run_done', ref: 'done', pointKind: 'exit' });
+    top.t('Idle', 'Run', { triggers: ['go'] });
+    top.t('Run_done', 'Good', { guard: 'ok()', action: 'toGood()' });
+    top.t('Run_done', 'Other', { guard: 'else', action: 'toOther()' });
+    top.t('Good', 'Run', { triggers: ['go'] });
+    top.t('Other', 'Run', { triggers: ['go'] });
+    const { LeaveHost } = await load({ 'LeaveHost.fsm': top.model, 'Leaver.fsm': sub.model });
+    const conditions: Record<string, boolean> = {};
+    const rec = recorder(conditions);
+    const m = new LeaveHost(rec.actions);
+    m.start();
+    m.dispatch('go');
+    m.dispatch('finish');
+    assert.deepEqual(rec.take(), ['Run.inner', 'ok', 'ok', 'exitRun', 'toOther']);
+    assert.deepEqual(m.activeStates, ['Other']);
+    conditions.ok = true;
+    m.dispatch('go');
+    m.dispatch('finish');
+    assert.deepEqual(rec.take(), ['Run.inner', 'ok', 'exitRun', 'toGood']);
+    assert.deepEqual(m.activeStates, ['Good']);
+  });
+
+  it('terminate: the source is left; the do activities of the states still active are aborted, without their exits', async () => {
+    const b = new ModelBuilder('TermAbort');
+    const p = b.state('P', 'r_root', { exit: 'leaveP()' }, 2);
+    const s = b.state('S', 'P_r0', { exit: 'leaveS()', doActivity: 'crunch()' });
+    const r = b.state('R', 'P_r1', { exit: 'leaveR()', doActivity: 'spin()' });
+    const t = b.vertex('terminate', 'P_r0');
+    b.init(p);
+    b.init(s, 'P_r0');
+    b.init(r, 'P_r1');
+    b.t(s, t, { triggers: ['kill'], action: 'fx()' });
+    const { TermAbort } = await load({ 'TermAbort.fsm': b.model });
+    const rec = recorder();
+    const m = new TermAbort(rec.actions);
+    m.start();
+    assert.deepEqual(rec.take(), ['startCrunch', 'startSpin']);
+    m.dispatch('kill');
+    assert.deepEqual(rec.take(), ['stopCrunch', 'leaveS', 'fx', 'stopSpin', 'onTerminate']);
+    assert.equal(m.isTerminated, true);
+  });
+
+  it('one event in several regions: every guard is evaluated before any transition fires', async () => {
+    const b = new ModelBuilder('GuardsFirst');
+    const p = b.state('P', 'r_root', {}, 2);
+    b.init(p);
+    b.init(b.state('A', 'P_r0'), 'P_r0');
+    b.init(b.state('B', 'P_r1'), 'P_r1');
+    b.t('A', b.state('A2', 'P_r0'), { triggers: ['e'], action: 'open()' });
+    b.t('B', b.state('B2', 'P_r1'), { triggers: ['e'], guard: 'isOpen()' });
+    const { GuardsFirst } = await load({ 'GuardsFirst.fsm': b.model });
+    const rec = recorder();
+    const m = new GuardsFirst(rec.actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['isOpen', 'open']);
+    assert.deepEqual(m.activeStates, ['P', 'A2', 'B']);
   });
 
   it('self transitions leave and re-enter; internal transitions do not', async () => {
@@ -378,12 +472,12 @@ describe('semantics', () => {
 
   it('an exit point reached from several orthogonal regions waits for all of them, as a join', async () => {
     const b = new ModelBuilder('Both');
-    const s = b.state('S', 'r_root', {}, 2);
+    const s = b.state('S', 'r_root', { exit: 'exitS()' }, 2);
     const out = b.vertex('exitPoint', 'S', { name: 'out' });
     const a1 = b.state('A1', 'S_r0');
-    const a2 = b.state('A2', 'S_r0');
+    const a2 = b.state('A2', 'S_r0', { exit: 'leaveA2()' });
     const b1 = b.state('B1', 'S_r1');
-    const b2 = b.state('B2', 'S_r1');
+    const b2 = b.state('B2', 'S_r1', { exit: 'leaveB2()' });
     const done = b.state('Done');
     b.init(s);
     b.init(a1, 'S_r0');
@@ -400,7 +494,8 @@ describe('semantics', () => {
     m.dispatch('a');
     assert.deepEqual(m.activeStates, ['S', 'A2', 'B1']);
     m.dispatch('b');
-    assert.deepEqual(rec.take(), ['fromA', 'fromB']);
+    // The actions of the transitions entering the point, then the state is exited.
+    assert.deepEqual(rec.take(), ['fromA', 'fromB', 'leaveA2', 'leaveB2', 'exitS']);
     assert.deepEqual(m.activeStates, ['Done']);
   });
 
