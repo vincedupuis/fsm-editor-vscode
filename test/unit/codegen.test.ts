@@ -684,6 +684,331 @@ describe('semantics', () => {
     assert.deepEqual(rec.take(), ['later']);
     assert.deepEqual(m.activeStates, ['T']);
   });
+
+  it('Figure 14.2: exits up to the least common ancestor, the effect, then the entries from the outermost', async () => {
+    const b = new ModelBuilder('Figure');
+    const s = b.state('S', 'r_root', {}, 1);
+    const s1 = b.state('S1', 'S_r0', { exit: 'xS1()' }, 1);
+    const s11 = b.state('S11', 'S1_r0', { exit: 'xS11()' });
+    const t1 = b.state('T1', 'S_r0', { entry: 'eT1()' }, 1);
+    const t11 = b.state('T11', 'T1_r0', { entry: 'eT11()' }, 1);
+    const t111 = b.state('T111', 'T11_r0', { entry: 'eT111()' });
+    const x = b.vertex('exitPoint', s1, { name: 'x' });
+    const n = b.vertex('entryPoint', t11, { name: 'n' });
+    b.init(s);
+    b.init(s1, 'S_r0');
+    b.init(s11, 'S1_r0');
+    b.init(t11, 'T1_r0');
+    b.init(t111, 'T11_r0');
+    b.t(s11, x, { triggers: ['sig'], action: 't1()' });
+    b.t(x, n, { action: 't2()' });
+    b.t(n, t111, { action: 't3()' });
+    void t1;
+    const { Figure } = await load({ 'Figure.fsm': b.model });
+    const rec = recorder();
+    const m = new Figure(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('sig');
+    assert.deepEqual(rec.take(), ['xS11', 't1', 'xS1', 't2', 'eT1', 'eT11', 't3', 'eT111']);
+    assert.deepEqual(m.activeStates, ['S', 'T1', 'T11', 'T111']);
+  });
+
+  it('a do activity starts after its entry behavior, and is aborted before its exit behavior', async () => {
+    const b = new ModelBuilder('DoOrder');
+    const s = b.state('S', 'r_root', { entry: 'enter()', doActivity: 'work()', exit: 'leave()' });
+    const t = b.state('T');
+    b.init(s);
+    b.t(s, t, { triggers: ['e'] });
+    const { DoOrder } = await load({ 'DoOrder.fsm': b.model });
+    const rec = recorder();
+    const m = new DoOrder(rec.actions);
+    m.start();
+    assert.deepEqual(rec.take(), ['enter', 'startWork']);
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['stopWork', 'leave']);
+  });
+
+  it('an internal transition does not stop the do activity', async () => {
+    const b = new ModelBuilder('DoInternal');
+    const s = b.state('S', 'r_root', { doActivity: 'work()' });
+    const t = b.state('T');
+    b.init(s);
+    b.t(s, s, { triggers: ['e'], kind: 'internal', action: 'fx()' });
+    b.t(s, t);
+    const { DoInternal } = await load({ 'DoInternal.fsm': b.model });
+    const rec = recorder();
+    const m = new DoInternal(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['fx']);
+    m.activityDone('work');
+    assert.deepEqual(m.activeStates, ['T']);
+  });
+
+  it('a transition into one region of an orthogonal state enters its other regions by default', async () => {
+    const b = new ModelBuilder('Explicit');
+    const a = b.state('A');
+    b.state('P', 'r_root', { entry: 'enterP()' }, 2);
+    const x = b.state('X', 'P_r0', { entry: 'enterX()' });
+    const x2 = b.state('X2', 'P_r0', { entry: 'enterX2()' });
+    const y = b.state('Y', 'P_r1', { entry: 'enterY()' });
+    b.init(a);
+    b.init(x, 'P_r0');
+    b.init(y, 'P_r1');
+    b.t(a, x2, { triggers: ['go'] });
+    b.t(x, x2, { triggers: ['n'] });
+    const { Explicit } = await load({ 'Explicit.fsm': b.model });
+    const rec = recorder();
+    const m = new Explicit(rec.actions);
+    m.start();
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['enterP', 'enterX2', 'enterY']);
+    assert.deepEqual(m.activeStates, ['P', 'X2', 'Y']);
+  });
+
+  it('a deferred event is taken by a transition of the deferring state that names it', async () => {
+    const b = new ModelBuilder('Override');
+    const s = b.state('S', 'r_root', { deferrable: ['e'] });
+    const t = b.state('T');
+    b.init(s);
+    b.t(s, t, { triggers: ['e'] });
+    const { Override } = await load({ 'Override.fsm': b.model });
+    const m = new Override(recorder().actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(m.activeStates, ['T']);
+  });
+
+  it('an event deferred by a composite state stays deferred while it is active', async () => {
+    const b = new ModelBuilder('DeferComposite');
+    const c = b.state('C', 'r_root', { deferrable: ['e'] }, 1);
+    const a = b.state('A', 'C_r0');
+    const a2 = b.state('A2', 'C_r0');
+    const out = b.state('Out');
+    const done = b.state('Done');
+    b.init(c);
+    b.init(a, 'C_r0');
+    b.t(a, a2, { triggers: ['n'] });
+    b.t(c, out, { triggers: ['leave'] });
+    b.t(out, done, { triggers: ['e'] });
+    const { DeferComposite } = await load({ 'DeferComposite.fsm': b.model });
+    const m = new DeferComposite(recorder().actions);
+    m.start();
+    m.dispatch('e');
+    m.dispatch('n');
+    assert.deepEqual(m.activeStates, ['C', 'A2']);
+    m.dispatch('leave');
+    assert.deepEqual(m.activeStates, ['Done']);
+  });
+
+  it("history: the default transition on the first entry and after the region's final state, else the last state", async () => {
+    const b = new ModelBuilder('HistoryDefault');
+    const out = b.state('Out');
+    const c = b.state('C', 'r_root', {}, 1);
+    const d1 = b.state('D1', 'C_r0');
+    const d2 = b.state('D2', 'C_r0');
+    const f = b.vertex('final', 'C_r0');
+    const h = b.vertex('shallowHistory', 'C_r0');
+    b.init(out);
+    b.init(d1, 'C_r0');
+    b.t(h, d2, { action: 'byDefault()' });
+    b.t(out, h, { triggers: ['back'] });
+    b.t(c, out, { triggers: ['leave'] });
+    b.t(d2, f, { triggers: ['fin'] });
+    b.t(d2, d1, { triggers: ['n'] });
+    const { HistoryDefault } = await load({ 'HistoryDefault.fsm': b.model });
+    const rec = recorder();
+    const m = new HistoryDefault(rec.actions);
+    m.start();
+    m.dispatch('back');
+    assert.deepEqual(rec.take(), ['byDefault']);
+    assert.deepEqual(m.activeStates, ['C', 'D2']);
+    m.dispatch('fin');
+    m.dispatch('leave');
+    m.dispatch('back');
+    assert.deepEqual(rec.take(), ['byDefault']);
+    assert.deepEqual(m.activeStates, ['C', 'D2']);
+    m.dispatch('n');
+    m.dispatch('leave');
+    m.dispatch('back');
+    assert.deepEqual(rec.take(), []);
+    assert.deepEqual(m.activeStates, ['C', 'D1']);
+  });
+
+  it('history without a default transition: the default entry of its region', async () => {
+    const b = new ModelBuilder('HistoryNone');
+    const out = b.state('Out');
+    b.state('C', 'r_root', {}, 1);
+    const d1 = b.state('D1', 'C_r0');
+    const h = b.vertex('deepHistory', 'C_r0');
+    b.init(out);
+    b.init(d1, 'C_r0');
+    b.t(out, h, { triggers: ['back'] });
+    const { HistoryNone } = await load({ 'HistoryNone.fsm': b.model });
+    const m = new HistoryNone(recorder().actions);
+    m.start();
+    m.dispatch('back');
+    assert.deepEqual(m.activeStates, ['C', 'D1']);
+  });
+
+  it('an entry point without a transition inside enters its state by default', async () => {
+    const b = new ModelBuilder('EntryDefault');
+    const a = b.state('A');
+    const c = b.state('C', 'r_root', { entry: 'enterC()' }, 1);
+    const d = b.state('D', 'C_r0');
+    const ep = b.vertex('entryPoint', c, { name: 'in' });
+    b.init(a);
+    b.init(d, 'C_r0');
+    b.t(a, ep, { triggers: ['go'] });
+    const { EntryDefault } = await load({ 'EntryDefault.fsm': b.model });
+    const m = new EntryDefault(recorder().actions);
+    m.start();
+    m.dispatch('go');
+    assert.deepEqual(m.activeStates, ['C', 'D']);
+  });
+
+  it('two submachine states using the same machine are two instances, each with its own behaviors', async () => {
+    const sub = new ModelBuilder('Twin');
+    sub.init(sub.state('X', 'r_root', { entry: 'enterX()' }));
+    sub.t('X', sub.state('Y', 'r_root', { entry: 'enterY()' }), { triggers: ['n'] });
+    const b = new ModelBuilder('Twins');
+    b.state('A', 'r_root', { submachine: 'Twin.fsm' });
+    b.state('B', 'r_root', { submachine: 'Twin.fsm' });
+    b.init('A');
+    b.t('A', 'B', { triggers: ['next'] });
+    const { Twins } = await load({ 'Twins.fsm': b.model, 'Twin.fsm': sub.model });
+    const rec = recorder();
+    const m = new Twins(rec.actions);
+    m.start();
+    m.dispatch('n');
+    m.dispatch('next');
+    m.dispatch('n');
+    assert.deepEqual(rec.take(), ['A.enterX', 'A.enterY', 'B.enterX', 'B.enterY']);
+  });
+
+  it('an orthogonal state completes when every region has reached its final state', async () => {
+    const b = new ModelBuilder('AllFinal');
+    const p = b.state('P', 'r_root', {}, 2);
+    const a = b.state('A', 'P_r0');
+    const c = b.state('C', 'P_r1');
+    const done = b.state('Done');
+    b.init(p);
+    b.init(a, 'P_r0');
+    b.init(c, 'P_r1');
+    b.t(a, b.vertex('final', 'P_r0'), { triggers: ['a'] });
+    b.t(c, b.vertex('final', 'P_r1'), { triggers: ['c'] });
+    b.t(p, done);
+    const { AllFinal } = await load({ 'AllFinal.fsm': b.model });
+    const m = new AllFinal(recorder().actions);
+    m.start();
+    m.dispatch('a');
+    assert.deepEqual(m.activeStates.includes('Done'), false);
+    m.dispatch('c');
+    assert.deepEqual(m.activeStates, ['Done']);
+  });
+
+  it('a choice evaluates its guards after the effects before it; a junction before them', async () => {
+    for (const kind of ['choice', 'junction'] as const) {
+      const b = new ModelBuilder('Dynamic');
+      const s = b.state('S');
+      const a = b.state('A');
+      const c = b.state('B');
+      const v = b.vertex(kind);
+      b.init(s);
+      b.t(s, v, { triggers: ['e'], action: 'act()' });
+      b.t(v, a, { guard: 'ok()' });
+      b.t(v, c, { guard: 'else' });
+      const { Dynamic } = await load({ 'Dynamic.fsm': b.model });
+      const rec = recorder();
+      const m = new Dynamic(rec.actions);
+      m.start();
+      m.dispatch('e');
+      const calls = rec.take();
+      // A junction's guards may be evaluated more than once, all before the effect.
+      if (kind === 'choice') assert.deepEqual(calls, ['act', 'ok'], kind);
+      else assert.ok(calls.length >= 2 && calls.at(-1) === 'act' && calls.slice(0, -1).every((c) => c === 'ok'), `${kind}: ${calls}`);
+    }
+  });
+
+  it('a transition leaving a composite state exits its substates from the innermost', async () => {
+    const b = new ModelBuilder('Group');
+    const c = b.state('C', 'r_root', { exit: 'xC()' }, 1);
+    const d = b.state('D', 'C_r0', { exit: 'xD()' }, 1);
+    const e = b.state('E', 'D_r0', { exit: 'xE()' });
+    const out = b.state('Out');
+    b.init(c);
+    b.init(d, 'C_r0');
+    b.init(e, 'D_r0');
+    b.t(c, out, { triggers: ['e'], action: 'fx()' });
+    const { Group } = await load({ 'Group.fsm': b.model });
+    const rec = recorder();
+    const m = new Group(rec.actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['xE', 'xD', 'xC', 'fx']);
+  });
+
+  it('a completion transition with a false guard is not taken', async () => {
+    const b = new ModelBuilder('GuardedCompletion');
+    const s = b.state('S');
+    const t = b.state('T');
+    b.init(s);
+    b.t(s, t, { guard: 'ok()' });
+    const { GuardedCompletion } = await load({ 'GuardedCompletion.fsm': b.model });
+    const m = new GuardedCompletion(recorder().actions);
+    m.start();
+    assert.deepEqual(m.activeStates, ['S']);
+  });
+
+  it('an event that no transition takes and no state defers is discarded', async () => {
+    const b = new ModelBuilder('Discard');
+    const s = b.state('S');
+    const t = b.state('T');
+    b.init(s);
+    b.t(s, t, { triggers: ['a'] });
+    b.t(t, s, { triggers: ['b'] });
+    const { Discard } = await load({ 'Discard.fsm': b.model });
+    const m = new Discard(recorder().actions);
+    m.start();
+    m.dispatch('b');
+    m.dispatch('a');
+    assert.deepEqual(m.activeStates, ['T']);
+  });
+
+  it("a substate's internal transition has priority over its enclosing state's transition", async () => {
+    const b = new ModelBuilder('InternalPriority');
+    const c = b.state('C', 'r_root', {}, 1);
+    const a = b.state('A', 'C_r0');
+    const out = b.state('Out');
+    b.init(c);
+    b.init(a, 'C_r0');
+    b.t(a, a, { triggers: ['e'], kind: 'internal', action: 'fx()' });
+    b.t(c, out, { triggers: ['e'] });
+    const { InternalPriority } = await load({ 'InternalPriority.fsm': b.model });
+    const rec = recorder();
+    const m = new InternalPriority(rec.actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['fx']);
+    assert.deepEqual(m.activeStates, ['C', 'A']);
+  });
+
+  it('the machine is in a state from before its entry behavior until after its exit behavior', async () => {
+    const b = new ModelBuilder('InState');
+    const s = b.state('S', 'r_root', { entry: 'enterS()', exit: 'leaveS()' });
+    const t = b.state('T');
+    b.init(s);
+    b.t(s, t, { triggers: ['e'] });
+    const { InState } = await load({ 'InState.fsm': b.model });
+    const seen: boolean[] = [];
+    let m: any;
+    m = new InState({ enterS: () => seen.push(m.isIn('S')), leaveS: () => seen.push(m.isIn('S')) });
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(seen, [true, true]);
+  });
 });
 
 // UML-CONFORMANCE.md, "Not defined by UML": what the generated code does where UML leaves it open.

@@ -659,11 +659,239 @@ function guardsFirst(): FsmModel {
   return b.model;
 }
 
+/** UML Figure 14.2: from S11 through an exit point of S1 and an entry point of T11, to T111. */
+function figure(): FsmModel {
+  const b = new ModelBuilder('Figure');
+  const s = b.state('S', 'r_root', {}, 1);
+  const s1 = b.state('S1', 'S_r0', { exit: 'xS1()' }, 1);
+  const s11 = b.state('S11', 'S1_r0', { exit: 'xS11()' });
+  b.state('T1', 'S_r0', { entry: 'eT1()' }, 1);
+  const t11 = b.state('T11', 'T1_r0', { entry: 'eT11()' }, 1);
+  const t111 = b.state('T111', 'T11_r0', { entry: 'eT111()' });
+  const x = b.vertex('exitPoint', s1, { name: 'x' });
+  const n = b.vertex('entryPoint', t11, { name: 'n' });
+  b.init(s);
+  b.init(s1, 'S_r0');
+  b.init(s11, 'S1_r0');
+  b.init(t11, 'T1_r0');
+  b.init(t111, 'T11_r0');
+  b.t(s11, x, { triggers: ['sig'], action: 't1()' });
+  b.t(x, n, { action: 't2()' });
+  b.t(n, t111, { action: 't3()' });
+  return b.model;
+}
+
+function doOrder(): FsmModel {
+  const b = new ModelBuilder('DoOrder');
+  const s = b.state('S', 'r_root', { entry: 'enter()', doActivity: 'work()', exit: 'leave()' });
+  b.init(s);
+  b.t(s, b.state('T'), { triggers: ['e'] });
+  return b.model;
+}
+
+function doInternal(): FsmModel {
+  const b = new ModelBuilder('DoInternal');
+  const s = b.state('S', 'r_root', { doActivity: 'work()' });
+  b.init(s);
+  b.t(s, s, { triggers: ['e'], kind: 'internal', action: 'fx()' });
+  b.t(s, b.state('T'));
+  return b.model;
+}
+
+/** A transition into one region of P: the other region is entered by default. */
+function explicit(): FsmModel {
+  const b = new ModelBuilder('Explicit');
+  const a = b.state('A');
+  b.state('P', 'r_root', { entry: 'enterP()' }, 2);
+  const x = b.state('X', 'P_r0', { entry: 'enterX()' });
+  const x2 = b.state('X2', 'P_r0', { entry: 'enterX2()' });
+  const y = b.state('Y', 'P_r1', { entry: 'enterY()' });
+  b.init(a);
+  b.init(x, 'P_r0');
+  b.init(y, 'P_r1');
+  b.t(a, x2, { triggers: ['go'] });
+  b.t(x, x2, { triggers: ['n'] });
+  return b.model;
+}
+
+/** S defers e, and has a transition on e: the transition takes it. */
+function override(): FsmModel {
+  const b = new ModelBuilder('Override');
+  const s = b.state('S', 'r_root', { deferrable: ['e'] });
+  b.init(s);
+  b.t(s, b.state('T'), { triggers: ['e'] });
+  return b.model;
+}
+
+function deferComposite(): FsmModel {
+  const b = new ModelBuilder('DeferComposite');
+  const c = b.state('C', 'r_root', { deferrable: ['e'] }, 1);
+  const a = b.state('A', 'C_r0');
+  const out = b.state('Out');
+  b.init(c);
+  b.init(a, 'C_r0');
+  b.t(a, b.state('A2', 'C_r0'), { triggers: ['n'] });
+  b.t(c, out, { triggers: ['leave'] });
+  b.t(out, b.state('Done'), { triggers: ['e'] });
+  return b.model;
+}
+
+function historyDefault(): FsmModel {
+  const b = new ModelBuilder('HistoryDefault');
+  const out = b.state('Out');
+  const c = b.state('C', 'r_root', {}, 1);
+  const d1 = b.state('D1', 'C_r0');
+  const d2 = b.state('D2', 'C_r0');
+  const f = b.vertex('final', 'C_r0');
+  const h = b.vertex('shallowHistory', 'C_r0');
+  b.init(out);
+  b.init(d1, 'C_r0');
+  b.t(h, d2, { action: 'byDefault()' });
+  b.t(out, h, { triggers: ['back'] });
+  b.t(c, out, { triggers: ['leave'] });
+  b.t(d2, f, { triggers: ['fin'] });
+  b.t(d2, d1, { triggers: ['n'] });
+  return b.model;
+}
+
+function historyNone(): FsmModel {
+  const b = new ModelBuilder('HistoryNone');
+  const out = b.state('Out');
+  b.state('C', 'r_root', {}, 1);
+  const d1 = b.state('D1', 'C_r0');
+  const h = b.vertex('deepHistory', 'C_r0');
+  b.init(out);
+  b.init(d1, 'C_r0');
+  b.t(out, h, { triggers: ['back'] });
+  return b.model;
+}
+
+function entryDefault(): FsmModel {
+  const b = new ModelBuilder('EntryDefault');
+  const a = b.state('A');
+  const c = b.state('C', 'r_root', { entry: 'enterC()' }, 1);
+  const d = b.state('D', 'C_r0');
+  const ep = b.vertex('entryPoint', c, { name: 'in' });
+  b.init(a);
+  b.init(d, 'C_r0');
+  b.t(a, ep, { triggers: ['go'] });
+  return b.model;
+}
+
+function twin(): FsmModel {
+  const b = new ModelBuilder('Twin');
+  b.init(b.state('X', 'r_root', { entry: 'enterX()' }));
+  b.t('X', b.state('Y', 'r_root', { entry: 'enterY()' }), { triggers: ['n'] });
+  return b.model;
+}
+
+/** Two submachine states using Twin. */
+function twins(): FsmModel {
+  const b = new ModelBuilder('Twins');
+  b.state('A', 'r_root', { submachine: 'Twin.fsm' });
+  b.state('B', 'r_root', { submachine: 'Twin.fsm' });
+  b.init('A');
+  b.t('A', 'B', { triggers: ['next'] });
+  return b.model;
+}
+
+function allFinal(): FsmModel {
+  const b = new ModelBuilder('AllFinal');
+  const p = b.state('P', 'r_root', {}, 2);
+  const a = b.state('A', 'P_r0');
+  const c = b.state('C', 'P_r1');
+  b.init(p);
+  b.init(a, 'P_r0');
+  b.init(c, 'P_r1');
+  b.t(a, b.vertex('final', 'P_r0'), { triggers: ['a'] });
+  b.t(c, b.vertex('final', 'P_r1'), { triggers: ['c'] });
+  b.t(p, b.state('Done', 'r_root', { entry: 'done()' }));
+  return b.model;
+}
+
+/** An effect before a choice or a junction whose guard it could change. */
+function dynamic(kind: 'choice' | 'junction'): FsmModel {
+  const b = new ModelBuilder(kind === 'choice' ? 'DynamicChoice' : 'DynamicJunction');
+  const s = b.state('S');
+  const v = b.vertex(kind);
+  b.init(s);
+  b.t(s, v, { triggers: ['e'], action: 'act()' });
+  b.t(v, b.state('A'), { guard: 'ok()' });
+  b.t(v, b.state('B'), { guard: 'else' });
+  return b.model;
+}
+
+function group(): FsmModel {
+  const b = new ModelBuilder('Group');
+  const c = b.state('C', 'r_root', { exit: 'xC()' }, 1);
+  const d = b.state('D', 'C_r0', { exit: 'xD()' }, 1);
+  const e = b.state('E', 'D_r0', { exit: 'xE()' });
+  b.init(c);
+  b.init(d, 'C_r0');
+  b.init(e, 'D_r0');
+  b.t(c, b.state('Out'), { triggers: ['e'], action: 'fx()' });
+  return b.model;
+}
+
+function guardedCompletion(): FsmModel {
+  const b = new ModelBuilder('GuardedCompletion');
+  const s = b.state('S');
+  b.init(s);
+  b.t(s, b.state('T'), { guard: 'ok()' });
+  return b.model;
+}
+
+function discard(): FsmModel {
+  const b = new ModelBuilder('Discard');
+  const s = b.state('S');
+  const t = b.state('T');
+  b.init(s);
+  b.t(s, t, { triggers: ['a'] });
+  b.t(t, s, { triggers: ['b'] });
+  return b.model;
+}
+
+function internalPriority(): FsmModel {
+  const b = new ModelBuilder('InternalPriority');
+  const c = b.state('C', 'r_root', {}, 1);
+  const a = b.state('A', 'C_r0');
+  b.init(c);
+  b.init(a, 'C_r0');
+  b.t(a, a, { triggers: ['e'], kind: 'internal', action: 'fx()' });
+  b.t(c, b.state('Out'), { triggers: ['e'] });
+  return b.model;
+}
+
+function inState(): FsmModel {
+  const b = new ModelBuilder('InState');
+  const s = b.state('S', 'r_root', { entry: 'enterS()', exit: 'leaveS()' });
+  b.init(s);
+  b.t(s, b.state('T'), { triggers: ['e'] });
+  return b.model;
+}
+
+/** A protocol machine choosing a branch by its precondition. */
+function valve(): FsmModel {
+  const b = new ModelBuilder('Valve', 'protocol');
+  b.model.context = 'Valve';
+  const closed = b.state('Closed');
+  const wide = b.state('Wide');
+  const ajar = b.state('Ajar');
+  const c = b.vertex('choice');
+  b.init(closed);
+  b.t(closed, c, { triggers: ['open'] });
+  b.t(c, wide, { precondition: 'isWide()', postcondition: 'isOpen()' });
+  b.t(c, ajar, { precondition: 'else' });
+  b.t(wide, closed, { triggers: ['close'] });
+  b.t(ajar, closed, { triggers: ['close'] });
+  return b.model;
+}
+
 const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -926,6 +1154,63 @@ describe('Boost.SML: semantics', () => {
   it(
     "all takes the events the state's other transitions don't name, except deferred and time events",
     check('Any', ['start', 'e other', 'take => took', 'e later', 'take => ', 'fire', 'take => never', 'e go', 'take => later', 'active => T']),
+  );
+
+  it(
+    'Figure 14.2: exits up to the least common ancestor, the effect, then the entries from the outermost',
+    check('Figure', ['start', 'clear', 'e sig', 'take => xS11,t1,xS1,t2,eT1,eT11,t3,eT111', 'active => S,T1,T11,T111']),
+  );
+  it(
+    'a do activity starts after its entry behavior, and is aborted before its exit behavior',
+    check('DoOrder', ['start', 'take => enter,startWork', 'e e', 'take => stopWork,leave']),
+  );
+  it('an internal transition does not stop the do activity', check('DoInternal', ['start', 'clear', 'e e', 'take => fx', 'done work', 'active => T']));
+  it(
+    'a transition into one region of an orthogonal state enters its other regions by default',
+    check('Explicit', ['start', 'e go', 'take => enterP,enterX2,enterY', 'active => P,X2,Y']),
+  );
+  it('a deferred event is taken by a transition of the deferring state that names it', check('Override', ['start', 'e e', 'active => T']));
+  it(
+    'an event deferred by a composite state stays deferred while it is active',
+    check('DeferComposite', ['start', 'e e', 'e n', 'active => C,A2', 'e leave', 'active => Done']),
+  );
+  it(
+    "history: the default transition on the first entry and after the region's final state, else the last state",
+    check('HistoryDefault', ['start', 'e back', 'take => byDefault', 'active => C,D2', 'e fin', 'e leave', 'e back', 'take => byDefault', 'active => C,D2', 'e n', 'e leave', 'e back', 'take => ', 'active => C,D1']),
+  );
+  it('history without a default transition: the default entry of its region', check('HistoryNone', ['start', 'e back', 'active => C,D1']));
+  it('an entry point without a transition inside enters its state by default', check('EntryDefault', ['start', 'e go', 'active => C,D']));
+  it(
+    'two submachine states using the same machine are two instances, each with its own behaviors',
+    check('Twins', ['start', 'e n', 'e next', 'e n', 'take => A.enterX,A.enterY,B.enterX,B.enterY']),
+  );
+  it(
+    'an orthogonal state completes when every region has reached its final state',
+    check('AllFinal', ['start', 'e a', 'take => ', 'e c', 'take => done', 'active => Done']),
+  );
+  it(
+    'a choice evaluates its guards after the effects before it',
+    check('DynamicChoice', ['start', 'e e', 'take => act,ok']),
+  );
+  it(
+    'a junction evaluates its guards before the effects of its compound transition',
+    // Evaluated when the transition is enabled, then again on the way through the junction: both before the effect.
+    check('DynamicJunction', ['start', 'e e', 'take => ok,ok,act']),
+  );
+  it('a transition leaving a composite state exits its substates from the innermost', check('Group', ['start', 'e e', 'take => xE,xD,xC,fx']));
+  it('a completion transition with a false guard is not taken', check('GuardedCompletion', ['start', 'active => S']));
+  it('an event that no transition takes and no state defers is discarded', check('Discard', ['start', 'e b', 'e a', 'active => T']));
+  it(
+    "a substate's internal transition has priority over its enclosing state's transition",
+    check('InternalPriority', ['start', 'e e', 'take => fx', 'active => C,A']),
+  );
+  it(
+    "protocol machines select a branch by its precondition, and check the branch's postcondition",
+    check('Valve', ['start', 'e open', 'take => isWide', 'active => Ajar', 'e close', 'set isWide 1', 'e open', 'take => isWide,isOpen,!postcondition: choice -> Wide', 'active => Wide']),
+  );
+  it(
+    'the machine is in a state from before its entry behavior until after its exit behavior',
+    check('InState', ['watch enterS', 'watch leaveS', 'start', 'e e', 'take => enterS[S],leaveS[S]']),
   );
 });
 
