@@ -177,10 +177,26 @@ export interface MachineInfo {
   points: ConnectionPointInfo[];
   /** It can be started by default (`hasDefaultEntry`). */
   defaultEntry: boolean;
+  /** What entering it leads to at once (fsm-editor-common's `atOnce`). */
+  atOnce?: MachineAtOnce;
+}
+
+/** What entering a machine leads to at once, through completion transitions alone, without waiting for an event. */
+export interface AtOnce {
+  /** It may finish: every top-level region reaches a final state. */
+  finishes: boolean;
+  /** The names of its exit points it may leave through. */
+  exits: string[];
+}
+
+/** `AtOnce` for a machine entered by default, and through each of its entry points (by name). */
+export interface MachineAtOnce {
+  default: AtOnce;
+  points: Record<string, AtOnce>;
 }
 
 /** What is known about the machines referenced by submachine states, keyed by href. */
-export type SubmachineInfo = Record<string, { found: boolean; name?: string; file?: string; points: ConnectionPointInfo[]; defaultEntry?: boolean }>;
+export type SubmachineInfo = Record<string, { found: boolean; name?: string; file?: string; points: ConnectionPointInfo[]; defaultEntry?: boolean; atOnce?: MachineAtOnce }>;
 
 export function defaultModel(name = 'StateMachine', kind: FsmModel['kind'] = 'behavioral'): FsmModel {
   return {

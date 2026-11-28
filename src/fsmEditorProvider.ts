@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
-import { Issue, LoadError, Problem, checkText, convertGroup, derivedIds, hasConflictMarkers, isOldFormat, load, readMachine, splitConflicts, validate, writeMachine } from './common';
+import { Issue, LoadError, Problem, atOnce, checkText, convertGroup, derivedIds, hasConflictMarkers, isOldFormat, load, readMachine, splitConflicts, validate, writeMachine } from './common';
 import { ExtractError, extractSubmachine, namesInside, proposedName } from './extract';
 import { DiffSession, MergeFiles, MergeSession, Pane, Texts } from './sessions';
-import { ConnectionPointInfo, FsmModel, MachineInfo, SubmachineInfo, defaultModel, hasDefaultEntry, machineConnectionPoints, normalizeModel } from './model';
+import { ConnectionPointInfo, FsmModel, MachineAtOnce, MachineInfo, SubmachineInfo, defaultModel, hasDefaultEntry, machineConnectionPoints, normalizeModel } from './model';
 import { TraceView } from './trace/replay';
 import { basename, decodeText, dirname, encodeText, joinPath, relative } from './util';
 import { showError } from './errors';
@@ -42,6 +42,7 @@ interface MachineSummary {
   name: string;
   points: ConnectionPointInfo[];
   defaultEntry: boolean;
+  atOnce: MachineAtOnce;
 }
 
 /** What a document holds at one point of its history. */
@@ -1185,7 +1186,7 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
         let summary: MachineSummary | null = null;
         try {
           const m = s.json ? normalizeModel(JSON.parse(s.json)) : undefined;
-          if (m) summary = { name: m.name, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m) };
+          if (m) summary = { name: m.name, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), atOnce: atOnce(m) };
         } catch {
           summary = null;
         }
@@ -1209,10 +1210,10 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
         // An old file's names as converting it gives them.
         const converted = convertGroup([{ path: uri.path, text }])[0];
         if (converted.error || !converted.model) throw new LoadError(converted.error);
-        summary = { name: converted.model.name, points: machineConnectionPoints(converted.model), defaultEntry: hasDefaultEntry(converted.model) };
+        summary = { name: converted.model.name, points: machineConnectionPoints(converted.model), defaultEntry: hasDefaultEntry(converted.model), atOnce: atOnce(converted.model) };
       } else {
         const loaded = load(text);
-        summary = { name: loaded.name, points: loaded.points, defaultEntry: loaded.defaultEntry };
+        summary = { name: loaded.name, points: loaded.points, defaultEntry: loaded.defaultEntry, atOnce: loaded.atOnce };
       }
     } catch (e) {
       if (!(e instanceof LoadError) && !(e instanceof SyntaxError)) throw e;
@@ -1243,7 +1244,7 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
       if (u.toString() === uri.toString()) continue;
       const s = await this.summaryOf(u);
       if (!s) continue;
-      out.push({ href: relative(dirname(this.location(uri).path), u.path), name: s.name, file: vscode.workspace.asRelativePath(u), points: s.points, defaultEntry: s.defaultEntry });
+      out.push({ href: relative(dirname(this.location(uri).path), u.path), name: s.name, file: vscode.workspace.asRelativePath(u), points: s.points, defaultEntry: s.defaultEntry, atOnce: s.atOnce });
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -1255,13 +1256,13 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
     for (const path of paths) {
       const known = machines.find((m) => m.href === path);
       if (known) {
-        info[path] = { found: true, name: known.name, file: known.file, points: known.points, defaultEntry: known.defaultEntry };
+        info[path] = { found: true, name: known.name, file: known.file, points: known.points, defaultEntry: known.defaultEntry, atOnce: known.atOnce };
         continue;
       }
       // Outside the workspace, or written with a different relative path.
       const target = this.resolvePath(uri, path);
       const s = await this.summaryOf(target);
-      info[path] = s ? { found: true, name: s.name, file: vscode.workspace.asRelativePath(target), points: s.points, defaultEntry: s.defaultEntry } : { found: false, points: [] };
+      info[path] = s ? { found: true, name: s.name, file: vscode.workspace.asRelativePath(target), points: s.points, defaultEntry: s.defaultEntry, atOnce: s.atOnce } : { found: false, points: [] };
     }
     return info;
   }

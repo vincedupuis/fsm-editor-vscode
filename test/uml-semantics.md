@@ -120,7 +120,9 @@ with its tests.
 
 ### A submachine state completes when its submachine reached its final state (14.2.3.8.3)
 - TypeScript: Order and Payment: submachine with entry and exit point references
+- TypeScript: a submachine's do activity is ended through its parent, named by the submachine states leading to it
 - C++: Order and Payment: submachine with entry and exit point references
+- C++: a submachine's do activity is ended through its parent, named by the submachine states leading to it
 
 ### Completion events go before the waiting events (14.2.3.8.3)
 - TypeScript: deferred events: in arrival order, after the completion events, before the other waiting events

@@ -887,11 +887,36 @@ function valve(): FsmModel {
   return b.model;
 }
 
+/** A submachine whose state has a do activity, used by Boss, itself used by Chief. */
+function worker(): FsmModel {
+  const b = new ModelBuilder('Worker');
+  const w = b.state('W', 'r_root', { doActivity: 'work()' });
+  b.init(w);
+  b.t(w, b.vertex('final'));
+  return b.model;
+}
+
+function boss(): FsmModel {
+  const b = new ModelBuilder('Boss');
+  b.state('P', 'r_root', { submachine: 'Worker.fsm' });
+  b.init('P');
+  b.t('P', b.vertex('final'));
+  return b.model;
+}
+
+function chief(): FsmModel {
+  const b = new ModelBuilder('Chief');
+  b.state('R', 'r_root', { submachine: 'Boss.fsm' });
+  b.init('R');
+  b.t('R', b.state('End'));
+  return b.model;
+}
+
 const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -1156,6 +1181,13 @@ describe('Boost.SML: semantics', () => {
     check('Any', ['start', 'e other', 'take => took', 'e later', 'take => ', 'fire', 'take => never', 'e go', 'take => later', 'active => T']),
   );
 
+  it(
+    "a submachine's do activity is ended through its parent, named by the submachine states leading to it",
+    (t) => {
+      check('Boss', ['start', 'take => P.startWork', 'done P_work', 'take => P.stopWork', 'finished => 1'])(t);
+      check('Chief', ['start', 'take => R.P.startWork', 'done R_P_work', 'take => R.P.stopWork', 'active => End'])(t);
+    },
+  );
   it(
     'Figure 14.2: exits up to the least common ancestor, the effect, then the entries from the outermost',
     check('Figure', ['start', 'clear', 'e sig', 'take => xS11,t1,xS1,t2,eT1,eT11,t3,eT111', 'active => S,T1,T11,T111']),

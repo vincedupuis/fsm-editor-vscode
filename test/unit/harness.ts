@@ -127,7 +127,7 @@ export function recorder(conditions: Record<string, boolean> = {}) {
       {
         get: (_, name) => {
           if (typeof name !== 'string' || name === 'then') return undefined;
-          if (name === 'submachines') return new Proxy({}, { get: (__, sub) => make(`${String(sub)}.`) });
+          if (name === 'submachines') return new Proxy({}, { get: (__, sub) => make(`${prefix}${String(sub)}.`) });
           if (name === 'onConstraintViolation') return (kind: string, element: string) => log.push(`!${kind}: ${element}`);
           return () => {
             log.push(prefix + name);

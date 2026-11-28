@@ -7,7 +7,7 @@
  * The module is compiled once (`initCommon`, at activation and in the tests), synchronously: Node and the web
  * extension host (a worker) allow it, so the functions here are synchronous, like the TypeScript they replace.
  */
-import { ConnectionPointInfo, FsmModel, SubmachineInfo } from './model';
+import { ConnectionPointInfo, FsmModel, MachineAtOnce, SubmachineInfo } from './model';
 import { decodeHref } from './util';
 
 // The ES2022 library has no WebAssembly declarations: the little used here.
@@ -107,6 +107,8 @@ export interface Loaded {
   points: ConnectionPointInfo[];
   /** Every top-level region has an initial pseudostate: the machine can be started by default. */
   defaultEntry: boolean;
+  /** What entering it leads to at once: finishing, leaving through exit points, without waiting for an event. */
+  atOnce: MachineAtOnce;
   /** The submachine paths of the model, relative to its file (an old file's hrefs without their `#id`). */
   submachines: string[];
   /** An old (XMI) file, read as it is. */
@@ -158,6 +160,9 @@ export function writeMachine(model: FsmModel): Written {
 }
 
 /** The ids fsm-cli gives a model's elements (in its problems and generated code's traces), by the model's own ids. */
+/** What entering `model` leads to at once, as load's `atOnce` gives it. */
+export const atOnce = (model: FsmModel): MachineAtOnce => call<MachineAtOnce>('atOnce', { model });
+
 export const derivedIds = (model: FsmModel): Map<string, string> => new Map(Object.entries(call<Record<string, string>>('derivedIds', { model })));
 
 /** An old file to convert: its path (`/`-separated, absolute) and text. */

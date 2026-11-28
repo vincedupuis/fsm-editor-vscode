@@ -685,6 +685,35 @@ describe('semantics', () => {
     assert.deepEqual(m.activeStates, ['T']);
   });
 
+  it("a submachine's do activity is ended through its parent, named by the submachine states leading to it", async () => {
+    const worker = new ModelBuilder('Worker');
+    const w = worker.state('W', 'r_root', { doActivity: 'work()' });
+    worker.init(w);
+    worker.t(w, worker.vertex('final'));
+    const boss = new ModelBuilder('Boss');
+    boss.state('P', 'r_root', { submachine: 'Worker.fsm' });
+    boss.init('P');
+    boss.t('P', boss.vertex('final'));
+    const chief = new ModelBuilder('Chief');
+    chief.state('R', 'r_root', { submachine: 'Boss.fsm' });
+    chief.init('R');
+    chief.t('R', chief.state('End'));
+    const { Boss, Chief } = await load({ 'Chief.fsm': chief.model, 'Boss.fsm': boss.model, 'Worker.fsm': worker.model });
+    const rec = recorder();
+    const m = new Boss(rec.actions);
+    m.start();
+    assert.deepEqual(rec.take(), ['P.startWork']);
+    m.activityDone('P.work');
+    assert.deepEqual(rec.take(), ['P.stopWork']);
+    assert.equal(m.isFinished, true);
+    const top = new Chief(rec.actions);
+    top.start();
+    assert.deepEqual(rec.take(), ['R.P.startWork']);
+    top.activityDone('R.P.work');
+    assert.deepEqual(rec.take(), ['R.P.stopWork']);
+    assert.deepEqual(top.activeStates, ['End']);
+  });
+
   it('Figure 14.2: exits up to the least common ancestor, the effect, then the entries from the outermost', async () => {
     const b = new ModelBuilder('Figure');
     const s = b.state('S', 'r_root', {}, 1);

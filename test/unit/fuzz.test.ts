@@ -1,10 +1,12 @@
 /**
  * Random machines against the rule "no run-time surprises": every machine the validator accepts must run without
- * throwing, reporting a constraint violation (a behavioral machine has none to report) or getting stuck in a
- * run-to-completion step. Machines are built from a seed, the ones with errors are dropped, and the others are
- * generated with ts.jinja and driven with random events, timers, ends of do activities and guard values.
+ * throwing or getting stuck in a run-to-completion step, and a behavioral machine without reporting a constraint
+ * violation (it has none to report; a protocol machine reports the events it doesn't allow, as it should). Machines are
+ * built from a seed, behavioral or protocol, some with submachine states using a second machine; the ones with errors
+ * are dropped, and the others are generated with ts.jinja and driven with random events, timers, ends of do
+ * activities and guard values.
  *
- * FSM_FUZZ=<count> runs that many seeds (default 300). A failure names its seed and holds the machine's file.
+ * FSM_FUZZ=<count> runs that many seeds (default 300). A failure names its seed and holds the machines' files.
  */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
@@ -49,40 +51,58 @@ interface RegionInfo {
   vertices: string[];
 }
 
-/** A random behavioral machine. */
-function machine(seed: number): FsmModel {
-  const r = random(seed);
-  const b = new ModelBuilder(`Fuzz${seed}`);
+interface Options {
+  protocol: boolean;
+  /** The depth of composite states. */
+  depth: number;
+  /** Do activities. */
+  activities: boolean;
+  /** The machine's own entry and exit points, `p_in` and `p_out`. */
+  points: boolean;
+  /** A machine whose points are `p_in` and `p_out`, for submachine states. */
+  submachine?: string;
+}
+
+/** A random machine. */
+function machine(r: Random, name: string, o: Options): FsmModel {
+  const b = new ModelBuilder(name, o.protocol ? 'protocol' : 'behavioral');
+  if (o.protocol) b.model.context = 'Ctx';
   const regions: RegionInfo[] = [];
   const regionOf = new Map<string, RegionInfo>();
   const composites: { id: string; regions: RegionInfo[] }[] = [];
   const action = () => `${r.pick(ACTIONS)}()`;
-  const guard = (): string => {
+  /** A transition's effect: none in a protocol machine. */
+  const effect = (p: number): Record<string, unknown> => (!o.protocol && r.chance(p) ? { action: action() } : {});
+  const condition = (): string => {
     const all = [...regionOf.keys()].filter((v) => b.model.vertices.find((x) => x.id === v)?.type === 'state');
     const call = r.chance(0.2) && all.length ? `in(${r.pick(all)})` : `${r.pick(CONDITIONS)}()`;
     return r.chance(0.3) ? `!${call}` : call;
   };
+  /** A guard, or a precondition in a protocol machine. */
+  const guard = (text = condition()): Record<string, unknown> => (o.protocol ? { precondition: text } : { guard: text });
   let n = 0;
 
   const fill = (region: RegionInfo) => {
     regions.push(region);
     const count = 1 + r.int(3);
     for (let i = 0; i < count; i++) {
-      const name = `S${++n}`;
+      const state = `S${++n}`;
       const extra: Record<string, unknown> = {};
-      if (r.chance(0.3)) extra.entry = action();
-      if (r.chance(0.3)) extra.exit = action();
-      if (r.chance(0.15)) extra.doActivity = `${r.pick(ACTIVITIES)}()`;
+      if (!o.protocol) {
+        if (r.chance(0.3)) extra.entry = action();
+        if (r.chance(0.3)) extra.exit = action();
+        if (o.activities && r.chance(0.15)) extra.doActivity = `${r.pick(ACTIVITIES)}()`;
+      } else if (r.chance(0.15)) extra.invariant = condition();
       if (r.chance(0.1)) extra.deferrable = [r.pick(EVENTS)];
-      const composite = region.depth < 2 && r.chance(0.3);
+      const composite = region.depth < o.depth && r.chance(0.3);
       const regionCount = composite ? (r.chance(0.35) ? 2 : 1) : 0;
-      b.state(name, region.id, extra, regionCount);
-      region.states.push(name);
-      region.vertices.push(name);
-      regionOf.set(name, region);
+      b.state(state, region.id, extra, regionCount);
+      region.states.push(state);
+      region.vertices.push(state);
+      regionOf.set(state, region);
       if (composite) {
-        const inner = Array.from({ length: regionCount }, (_, k) => ({ id: `${name}_r${k}`, owner: name, depth: region.depth + 1, states: [], vertices: [] }) as RegionInfo);
-        composites.push({ id: name, regions: inner });
+        const inner = Array.from({ length: regionCount }, (_, k) => ({ id: `${state}_r${k}`, owner: state, depth: region.depth + 1, states: [], vertices: [] }) as RegionInfo);
+        composites.push({ id: state, regions: inner });
         inner.forEach(fill);
       }
     }
@@ -96,10 +116,11 @@ function machine(seed: number): FsmModel {
     add('choice', 0.2);
     add('junction', 0.15);
     add('terminate', 0.04);
-    if (region.owner) add(r.chance(0.5) ? 'shallowHistory' : 'deepHistory', 0.2);
+    if (region.owner && !o.protocol) add(r.chance(0.5) ? 'shallowHistory' : 'deepHistory', 0.2);
     b.init(r.pick(region.states), region.id);
   };
-  fill({ id: 'r_root', owner: null, depth: 0, states: [], vertices: [] });
+  const root: RegionInfo = { id: 'r_root', owner: null, depth: 0, states: [], vertices: [] };
+  fill(root);
 
   const typeOf = (id: string) => b.model.vertices.find((v) => v.id === id)!.type;
   const allStates = regions.flatMap((g) => g.states);
@@ -115,7 +136,7 @@ function machine(seed: number): FsmModel {
     const parent = regionOf.get(c.id)!;
     if (r.chance(0.2)) {
       const ep = b.vertex('entryPoint', c.id, { name: `in${++n}` });
-      for (const g of c.regions) if (r.chance(0.8)) b.t(ep, r.pick(g.states), r.chance(0.3) ? { action: action() } : {});
+      for (const g of c.regions) if (r.chance(0.8)) b.t(ep, r.pick(g.states), effect(0.3));
       const source = r.pick(parent.states.filter((s) => s !== c.id).concat(allStates.filter(() => r.chance(0.1))));
       if (source) b.t(source, ep, { triggers: [r.pick(EVENTS)] });
     }
@@ -123,7 +144,7 @@ function machine(seed: number): FsmModel {
       const xp = b.vertex('exitPoint', c.id, { name: `out${++n}` });
       const inner = r.pick(c.regions);
       b.t(r.pick(inner.states), xp, { triggers: r.chance(0.7) ? [r.pick(EVENTS)] : [] });
-      b.t(xp, r.pick(parent.states), r.chance(0.3) ? { action: action() } : {});
+      b.t(xp, r.pick(parent.states), effect(0.3));
     }
   }
 
@@ -134,7 +155,7 @@ function machine(seed: number): FsmModel {
     if (others.length && r.chance(0.3)) {
       const fork = b.vertex('fork', parent.id);
       b.t(r.pick(others), fork, { triggers: [r.pick(EVENTS)] });
-      for (const g of c.regions) b.t(fork, r.pick(g.states), r.chance(0.3) ? { action: action() } : {});
+      for (const g of c.regions) b.t(fork, r.pick(g.states), effect(0.3));
     }
     if (others.length && r.chance(0.3)) {
       const join = b.vertex('join', parent.id);
@@ -143,13 +164,38 @@ function machine(seed: number): FsmModel {
     }
   }
 
+  // The machine's own entry and exit points, for the machines using it as a submachine.
+  if (o.points) {
+    const ep = b.vertex('entryPoint', 'r_root', { name: 'p_in' });
+    b.t(ep, r.pick(root.states), effect(0.3));
+    const xp = b.vertex('exitPoint', 'r_root', { name: 'p_out' });
+    b.t(r.pick(allStates), xp, { triggers: r.chance(0.6) ? [r.pick(EVENTS)] : [] });
+  }
+
+  // Submachine states, entered by default or through p_in, left through p_out or by their own transitions.
+  if (o.submachine) {
+    for (const s of root.states) {
+      const v = b.model.vertices.find((x) => x.id === s)!;
+      if (v.regions?.length || v.doActivity || !r.chance(0.4)) continue;
+      v.submachine = `${o.submachine}.fsm`;
+      const others = root.states.filter((x) => x !== s);
+      if (others.length && r.chance(0.6)) {
+        const ref = b.vertex('connectionPointRef', s, { id: `${s}_in`, ref: 'p_in', pointKind: 'entry' });
+        b.t(r.pick(others), ref, { triggers: [r.pick(EVENTS)] });
+      }
+      if (r.chance(0.7)) {
+        const ref = b.vertex('connectionPointRef', s, { id: `${s}_out`, ref: 'p_out', pointKind: 'exit' });
+        b.t(ref, r.pick(root.states), effect(0.3));
+      }
+    }
+  }
+
   // Transitions of the states.
   for (const s of allStates) {
     for (let k = r.int(4); k > 0; k--) {
       const trigger = r.pick([...EVENTS, ...EVENTS, 'after(10ms)', 'all', '', '']);
-      const extra: Record<string, unknown> = { triggers: trigger ? trigger.split(', ') : [] };
-      if (r.chance(0.3)) extra.guard = guard();
-      if (r.chance(0.3)) extra.action = action();
+      const extra: Record<string, unknown> = { triggers: trigger ? [trigger] : [], ...(r.chance(0.3) ? guard() : {}), ...effect(0.3) };
+      if (o.protocol && r.chance(0.2)) extra.postcondition = condition();
       if (trigger && trigger !== 'all' && r.chance(0.1)) {
         b.t(s, s, { ...extra, kind: 'internal' });
         continue;
@@ -163,8 +209,8 @@ function machine(seed: number): FsmModel {
     for (const v of region.vertices) {
       const type = typeOf(v);
       if (type === 'choice' || type === 'junction') {
-        for (let k = 1 + r.int(2); k > 0; k--) b.t(v, near(v), { guard: guard(), ...(r.chance(0.3) ? { action: action() } : {}) });
-        if (type === 'choice' || r.chance(0.6)) b.t(v, near(v), { guard: 'else' });
+        for (let k = 1 + r.int(2); k > 0; k--) b.t(v, near(v), { ...guard(), ...effect(0.3) });
+        if (type === 'choice' || r.chance(0.6)) b.t(v, near(v), guard('else'));
       } else if ((type === 'shallowHistory' || type === 'deepHistory') && r.chance(0.5)) {
         b.t(v, r.pick(region.states));
       }
@@ -173,26 +219,35 @@ function machine(seed: number): FsmModel {
   return b.model;
 }
 
+/** The machines of a seed: the main one first. */
+function machines(seed: number): FsmModel[] {
+  const r = random(seed);
+  const protocol = r.chance(0.2);
+  if (protocol || !r.chance(0.3)) return [machine(r, `Fuzz${seed}`, { protocol, depth: 2, activities: true, points: false })];
+  const sub = machine(r, `Sub${seed}`, { protocol: false, depth: 1, activities: true, points: true });
+  return [machine(r, `Fuzz${seed}`, { protocol: false, depth: 2, activities: true, points: false, submachine: sub.name }), sub];
+}
+
 class Stuck extends Error {}
 
-/** Runs one accepted machine; returns what went wrong, if anything. */
-async function drive(model: FsmModel, seed: number): Promise<string | undefined> {
-  const classes = await load({ [`${model.name}.fsm`]: model });
-  const Machine = classes[model.name];
+/** Runs the accepted machines; returns what went wrong, if anything. */
+async function drive(models: FsmModel[], seed: number): Promise<string | undefined> {
+  const main = models[0];
+  const classes = await load(Object.fromEntries(models.map((m) => [`${m.name}.fsm`, m])));
+  const Machine = classes[main.name];
   const r = random(seed ^ 0x5bd1e995);
   const conditions: Record<string, boolean> = {};
   const log: string[] = [];
   let traces = 0;
-  const actions = new Proxy(
+  const actions: any = new Proxy(
     {},
     {
       get: (_, name) => {
         if (typeof name !== 'string' || name === 'then') return undefined;
+        // A submachine state's actions are the same recorder.
+        if (name === 'submachines') return new Proxy({}, { get: () => actions });
         if (name === 'onConstraintViolation') return (kind: string, element: string) => log.push(`!${kind}: ${element}`);
-        return () => {
-          if (CONDITIONS.includes(name)) return !!conditions[name];
-          return undefined;
-        };
+        return () => (CONDITIONS.includes(name) ? !!conditions[name] : undefined);
       },
     },
   );
@@ -203,8 +258,16 @@ async function drive(model: FsmModel, seed: number): Promise<string | undefined>
       if (++traces > STEP_LIMIT) throw new Stuck(`more than ${STEP_LIMIT} steps in one call`);
     },
   });
-  const events = [...new Set(model.transitions.flatMap((t) => t.triggers).filter((e) => EVENTS.includes(e)))];
-  const activities = [...new Set(model.vertices.flatMap((v) => (v.doActivity ? [v.doActivity.replace('()', '')] : [])))];
+  const events = [...new Set(models.flatMap((x) => x.transitions.flatMap((t) => t.triggers)).filter((e) => EVENTS.includes(e)))];
+  const own = (x: FsmModel) => [...new Set(x.vertices.flatMap((v) => (v.doActivity ? [v.doActivity.replace('()', '')] : [])))];
+  // A submachine's, named by the submachine state leading to it.
+  const activities = [
+    ...own(main),
+    ...main.vertices.flatMap((v) => {
+      const sub = models.find((x) => v.submachine === `${x.name}.fsm`);
+      return sub ? own(sub).map((a) => `${v.name}.${a}`) : [];
+    }),
+  ];
   const steps: string[] = [];
   const step = (what: string, f: () => void) => {
     steps.push(what);
@@ -227,7 +290,7 @@ async function drive(model: FsmModel, seed: number): Promise<string | undefined>
         conditions[g] = !conditions[g];
         steps.push(`${g} = ${conditions[g]}`);
       }
-      if (log.length) return `${log.join(', ')} after ${steps.join('; ')}`;
+      if (log.length && main.kind === 'behavioral') return `${log.join(', ')} after ${steps.join('; ')}`;
     }
   } catch (e) {
     return `${e instanceof Stuck ? 'stuck' : 'threw'}: ${(e as Error).message} after ${steps.join('; ')}`;
@@ -239,22 +302,23 @@ it('every machine the validator accepts runs without throwing, violating a const
   const count = Number(process.env.FSM_FUZZ ?? 300);
   const template = bundled('ts');
   const failures: string[] = [];
-  let accepted = 0;
+  const accepted = { behavioral: 0, protocol: 0, submachines: 0 };
   for (let seed = 1; seed <= count; seed++) {
-    const model = machine(seed);
+    const models = machines(seed);
+    const files = () => models.map((m) => fileOf(m)).join('\n');
     let response;
     try {
-      response = await run({ [`${model.name}.fsm`]: model }, template, 'ts.jinja');
+      response = await run(Object.fromEntries(models.map((m) => [`${m.name}.fsm`, m])), template, 'ts.jinja');
     } catch (e) {
-      failures.push(`seed ${seed}: validating or generating threw: ${(e as Error).message}\n${fileOf(model)}`);
+      failures.push(`seed ${seed}: validating or generating threw: ${(e as Error).message}\n${files()}`);
       continue;
     }
     if (response.exitCode !== 0) continue;
-    accepted++;
-    const problem = await drive(model, seed);
-    if (problem) failures.push(`seed ${seed}: ${problem}\n${fileOf(model)}`);
+    accepted[models.length > 1 ? 'submachines' : models[0].kind]++;
+    const problem = await drive(models, seed);
+    if (problem) failures.push(`seed ${seed}: ${problem}\n${files()}`);
   }
-  t.diagnostic(`${accepted} of ${count} machines accepted by the validator`);
-  assert.ok(accepted > 0, 'the validator accepted no machine: the generator needs tuning');
+  t.diagnostic(`of ${count} seeds, accepted by the validator: ${accepted.behavioral} behavioral, ${accepted.protocol} protocol, ${accepted.submachines} with submachines`);
+  for (const [kind, n] of Object.entries(accepted)) assert.ok(n > 0, `the validator accepted no machine (${kind}): the generator needs tuning`);
   assert.deepEqual(failures, []);
 });

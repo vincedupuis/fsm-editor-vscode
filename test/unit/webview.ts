@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Browser, Page, chromium } from 'playwright';
-import { LostError, checkText, readMachine, validate, writeMachine } from '../../src/common';
+import { LostError, atOnce, checkText, readMachine, validate, writeMachine } from '../../src/common';
 import { FsmModel, MachineInfo, SubmachineInfo, hasDefaultEntry, machineConnectionPoints } from '../../src/model';
 import { root } from './harness';
 
@@ -140,12 +140,12 @@ export class Webview {
 
   private update(): Promise<void> {
     // As the provider lists the workspace's machines and resolves the submachine states' paths.
-    const machines: MachineInfo[] = Object.entries(this.others).map(([href, m]) => ({ href, name: m.name, file: href, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m) }));
+    const machines: MachineInfo[] = Object.entries(this.others).map(([href, m]) => ({ href, name: m.name, file: href, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), atOnce: atOnce(m) }));
     const submachines: SubmachineInfo = {};
     for (const v of this.model.vertices) {
       if (v.type !== 'state' || !v.submachine) continue;
       const m = machines.find((x) => x.href === v.submachine);
-      submachines[v.submachine] = m ? { found: true, name: m.name, file: m.file, points: m.points, defaultEntry: m.defaultEntry } : { found: false, points: [] };
+      submachines[v.submachine] = m ? { found: true, name: m.name, file: m.file, points: m.points, defaultEntry: m.defaultEntry, atOnce: m.atOnce } : { found: false, points: [] };
     }
     let issues: unknown[] = [];
     try {

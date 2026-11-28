@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { call, compareModels, keysOf, readMachine, writeMachine } from '../../src/common';
+import { atOnce, call, compareModels, keysOf, load, readMachine, validate, writeMachine } from '../../src/common';
 import { root } from './harness';
 
 /** Numbers as written by either side (2000 and 2000.0 alike), objects without order. */
@@ -54,5 +54,16 @@ describe('fsm-editor-common', () => {
     assert.equal(c.label, "state 'Off'");
     assert.deepEqual(c.described, ['entry: powerDown() → sleep()']);
     assert.equal(keysOf(b).get(c.key), c.newId);
+  });
+
+  it("gives what entering a submachine leads to at once, which validating its parent uses", () => {
+    // Leaves leaves at once through its exit point; Again enters it again from there, forever.
+    const leaves = '{ "version": 1, "name": "Leaves", "type": "behavioral", "points": [{ "name": "out", "type": "exitPoint" }], "initial": { "target": "Q" }, "elements": [{ "name": "Q", "type": "state", "transitions": [{ "type": "external", "target": "Leaves.out" }] }] }';
+    const again = '{ "version": 1, "name": "Again", "type": "behavioral", "initial": { "target": "S" }, "elements": [{ "name": "S", "type": "state", "submachine": "Leaves.fsm", "points": [{ "name": "out", "type": "exitPoint", "transitions": [{ "type": "external", "target": "S" }] }] }] }';
+    const loaded = load(leaves);
+    assert.deepEqual(loaded.atOnce, { default: { finishes: false, exits: ['out'] }, points: {} });
+    assert.deepEqual(atOnce(loaded.model), loaded.atOnce);
+    const issues = validate(load(again).model, { 'Leaves.fsm': { found: true, name: loaded.name, points: loaded.points, atOnce: loaded.atOnce } });
+    assert.deepEqual(issues.map((i) => i.message), ["Completion transitions form a cycle: 'S' -> 'S'. The machine would take them forever, without waiting for an event."]);
   });
 });
