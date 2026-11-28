@@ -2,8 +2,8 @@
 
 FSM Editor and the state machines of UML 2.5.1 (OMG formal/17-12-05, chapter 14 "StateMachines"). Numbers in parentheses are the specification's sections.
 
-- [Supported features](#supported)
-- [Differences](#different)
+- [Supported features](#supported-features)
+- [Differences](#differences)
 - [Not defined by UML](#not-defined-by-uml)
 - [Not supported](#not-supported)
 
