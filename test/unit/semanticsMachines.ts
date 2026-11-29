@@ -1,0 +1,192 @@
+/**
+ * Machines run by both codegen.test.ts (TypeScript) and sml.test.ts (C++), for run-time rules where the two templates
+ * must agree (test/uml-semantics.md).
+ */
+import { FsmModel } from '../../src/model';
+import { ModelBuilder } from './harness';
+
+/** A machine that finishes as soon as it starts. */
+export function brief(): FsmModel {
+  const b = new ModelBuilder('Brief');
+  b.init(b.vertex('final'));
+  return b.model;
+}
+
+/**
+ * A composite state and a submachine state, each with a do activity: they complete once their regions (or their
+ * submachine, Brief) have finished and their activity has ended.
+ */
+export function waits(): FsmModel {
+  const b = new ModelBuilder('Waits');
+  const c = b.state('C', 'r_root', { doActivity: 'work()' }, 1);
+  const c1 = b.state('C1', 'C_r0');
+  const s = b.state('S', 'r_root', { submachine: 'Brief.fsm', doActivity: 'work2()' });
+  const d = b.state('D');
+  b.init(c);
+  b.init(c1, 'C_r0');
+  b.t(c1, b.vertex('final', 'C_r0'), { triggers: ['fin'] });
+  b.t(c, d);
+  b.t(d, s, { triggers: ['toS'] });
+  b.t(s, d);
+  return b.model;
+}
+
+/** A submachine that terminates. */
+export function halter(): FsmModel {
+  const b = new ModelBuilder('Halter');
+  const x = b.state('X');
+  b.init(x);
+  b.t(x, b.vertex('terminate'), { triggers: ['k'] });
+  return b.model;
+}
+
+/** A terminate inside the submachine Halter terminates this machine: its other region doesn't fire. */
+export function halts(): FsmModel {
+  const b = new ModelBuilder('Halts');
+  const p = b.state('P', 'r_root', {}, 2);
+  const s = b.state('S', 'P_r0', { submachine: 'Halter.fsm' });
+  const bb = b.state('B', 'P_r1', { doActivity: 'spin()' });
+  const b2 = b.state('B2', 'P_r1');
+  b.init(p);
+  b.init(s, 'P_r0');
+  b.init(bb, 'P_r1');
+  b.t(bb, b2, { triggers: ['k'], action: 'other()' });
+  return b.model;
+}
+
+/** A submachine with an entry and an exit point. */
+export function hop(): FsmModel {
+  const b = new ModelBuilder('Hop');
+  const w = b.state('W', 'r_root', { entry: 'eW()', exit: 'xW()' });
+  const e = b.vertex('entryPoint', 'r_root', { name: 'e' });
+  const q = b.vertex('exitPoint', 'r_root', { name: 'q' });
+  b.init(w);
+  b.t(e, w);
+  b.t(w, q, { triggers: ['leave'] });
+  return b.model;
+}
+
+/**
+ * Back into the same state (14.2.4.9): an exit point to the state's own entry point and to the state itself, an exit
+ * reference to its own entry reference, and a state to its own entry reference.
+ */
+export function loopback(): FsmModel {
+  const b = new ModelBuilder('Loopback');
+  const c = b.state('C', 'r_root', { entry: 'eC()', exit: 'xC()' }, 1);
+  const c1 = b.state('C1', 'C_r0', { entry: 'eC1()', exit: 'xC1()' });
+  const c2 = b.state('C2', 'C_r0', { entry: 'eC2()', exit: 'xC2()' });
+  const ein = b.vertex('entryPoint', c, { name: 'in' });
+  const out = b.vertex('exitPoint', c, { name: 'out' });
+  const out2 = b.vertex('exitPoint', c, { name: 'out2' });
+  const s = b.state('S', 'r_root', { submachine: 'Hop.fsm', entry: 'eS()', exit: 'xS()' });
+  b.vertex('connectionPointRef', s, { id: 'S_e', ref: 'e', pointKind: 'entry' });
+  b.vertex('connectionPointRef', s, { id: 'S_q', ref: 'q', pointKind: 'exit' });
+  b.init(c);
+  b.init(c1, 'C_r0');
+  b.t(ein, c2);
+  b.t(c1, out, { triggers: ['x'] });
+  b.t(c1, out2, { triggers: ['y'] });
+  b.t(c2, out2, { triggers: ['y'] });
+  b.t(out, ein, { action: 'toIn()' });
+  b.t(out2, c, { action: 'toC()' });
+  b.t(c, s, { triggers: ['s'] });
+  b.t('S_q', 'S_e', { action: 'qToE()' });
+  b.t(s, 'S_e', { triggers: ['again'] });
+  return b.model;
+}
+
+/** A local transition from a state with two regions to a state of one: only that region is left and re-entered. */
+export function restart(): FsmModel {
+  const b = new ModelBuilder('Restart');
+  const p = b.state('Player', 'r_root', { entry: 'eP()', exit: 'xP()' }, 2);
+  const s1 = b.state('Song1', 'Player_r0', { entry: 'eSong1()', exit: 'xSong1()' });
+  const s2 = b.state('Song2', 'Player_r0', { entry: 'eSong2()', exit: 'xSong2()' });
+  const quiet = b.state('Quiet', 'Player_r1', { entry: 'eQuiet()', exit: 'xQuiet()' });
+  const loud = b.state('Loud', 'Player_r1', { entry: 'eLoud()', exit: 'xLoud()' });
+  b.init(p);
+  b.init(s1, 'Player_r0');
+  b.init(quiet, 'Player_r1');
+  b.t(s1, s2, { triggers: ['next'] });
+  b.t(quiet, loud, { triggers: ['up'] });
+  b.t(p, s1, { triggers: ['restart'], kind: 'local' });
+  return b.model;
+}
+
+/** An event that one region defers and another takes: taken, and not kept for the deferring region. */
+export function shared(): FsmModel {
+  const b = new ModelBuilder('Shared');
+  const p = b.state('P', 'r_root', {}, 2);
+  const a = b.state('A', 'P_r0', { deferrable: ['e'] });
+  const a2 = b.state('A2', 'P_r0');
+  const a3 = b.state('A3', 'P_r0');
+  const bb = b.state('B', 'P_r1');
+  const b2 = b.state('B2', 'P_r1');
+  b.init(p);
+  b.init(a, 'P_r0');
+  b.init(bb, 'P_r1');
+  b.t(a, a2, { triggers: ['n'] });
+  b.t(a2, a3, { triggers: ['e'], action: 'takenA()' });
+  b.t(bb, b2, { triggers: ['e'], action: 'takenB()' });
+  return b.model;
+}
+
+/** An internal transition of a state and a transition of its substate on the same event: only the substate's fires. */
+export function inner(): FsmModel {
+  const b = new ModelBuilder('Inner');
+  const o = b.state('O', 'r_root', {}, 1);
+  const a = b.state('A', 'O_r0');
+  const a2 = b.state('A2', 'O_r0');
+  b.init(o);
+  b.init(a, 'O_r0');
+  b.t(o, o, { triggers: ['e'], kind: 'internal', action: 'outer()' });
+  b.t(a, a2, { triggers: ['e'], action: 'inner()' });
+  return b.model;
+}
+
+/** A machine run by itself, through its entry point and out of its exit point. */
+export function alone(): FsmModel {
+  const b = new ModelBuilder('Alone');
+  const a = b.state('A', 'r_root', { exit: 'xA()' });
+  const ein = b.vertex('entryPoint', 'r_root', { name: 'in' });
+  const out = b.vertex('exitPoint', 'r_root', { name: 'out' });
+  b.t(ein, a, { action: 'viaIn()' });
+  b.t(a, out, { triggers: ['quit'] });
+  return b.model;
+}
+
+/** A protocol machine with two regions: an event is a violation only when no region takes it. */
+export function contract(): FsmModel {
+  const b = new ModelBuilder('Contract', 'protocol');
+  b.model.context = 'Thing';
+  const p = b.state('P', 'r_root', {}, 2);
+  const a = b.state('A', 'P_r0');
+  const a2 = b.state('A2', 'P_r0');
+  const bb = b.state('B', 'P_r1');
+  const b2 = b.state('B2', 'P_r1');
+  b.init(p);
+  b.init(a, 'P_r0');
+  b.init(bb, 'P_r1');
+  b.t(a, a2, { triggers: ['e'] });
+  b.t(bb, b2, { triggers: ['f'] });
+  b.t(b2, bb, { triggers: ['e'] });
+  return b.model;
+}
+
+/** A behavioral machine, used by the protocol machine Mixed. */
+export function acts(): FsmModel {
+  const b = new ModelBuilder('Acts');
+  const x = b.state('X', 'r_root', { entry: 'doIt()' });
+  const y = b.state('Y');
+  b.init(x);
+  b.t(x, y, { triggers: ['go'], action: 'act()' });
+  return b.model;
+}
+
+/** A protocol machine with a behavioral submachine: the submachine keeps its own kind's rules. */
+export function mixed(): FsmModel {
+  const b = new ModelBuilder('Mixed', 'protocol');
+  b.model.context = 'Mixer';
+  const s = b.state('S', 'r_root', { submachine: 'Acts.fsm' });
+  b.init(s);
+  return b.model;
+}

@@ -221,6 +221,16 @@
   }
   const depth = (v) => ancestors(v).length;
   const isInside = (v, id) => ancestors(v).some((a) => a.id === id);
+  /**
+   * Are `a` and `b` in different regions of the innermost state (or the machine) containing both, as a fork's targets
+   * and a join's sources must be (14.5.6.7)?
+   */
+  function orthogonal(a, b) {
+    const lca = ancestors(a).find((x) => isInside(b, x.id)) || null;
+    const ra = stateRegionOf(a, lca);
+    const rb = stateRegionOf(b, lca);
+    return ra !== null && rb !== null && ra !== rb;
+  }
   const descendants = (v) => model.vertices.filter((x) => x !== v && isInside(x, v.id));
 
   function uid(prefix) {
@@ -2242,7 +2252,9 @@ ${scene(true)}
       const nm = (x) => `'${shown(x.name) || TYPE_LABEL[x.type]}'`;
       const inside = isInside(g, s.id);
       if (p.type === 'entryPoint' && !inside) out.set(t.id, `${nm(g)} is the target of entry point '${shown(p.name)}': it stays inside ${nm(s)}.`);
-      if (p.type === 'exitPoint' && (g === s || inside)) out.set(t.id, `${nm(g)} is the target of exit point '${shown(p.name)}': it stays outside ${nm(s)}.`);
+      // An exit point may lead back to its own state, or to one of its entry points (14.2.4.9).
+      const back = g === s || (g.type === 'entryPoint' && g.parent === s.id);
+      if (p.type === 'exitPoint' && inside && !back) out.set(t.id, `${nm(g)} is the target of exit point '${shown(p.name)}': it stays outside ${nm(s)}, or is ${nm(s)} itself or one of its entry points.`);
     }
     return out;
   }
@@ -2366,16 +2378,18 @@ ${scene(true)}
     if (source.type === 'fork' && target.type !== 'state' && target.type !== 'final') return 'A transition leaving a fork must target a state.';
     if (target.type === 'join' && source.type !== 'state') return 'A transition entering a join must come from a state.';
     const others = (ts) => ts.filter((t) => t !== moving && !(drag && drag.kind === 'reconnect' && drag.t === t));
-    if (source.type === 'fork' && others(model.transitions.filter((t) => t.source === source.id)).some((t) => V.get(t.target)?.parent === target.parent)) {
+    if (source.type === 'fork' && others(model.transitions.filter((t) => t.source === source.id)).some((t) => V.has(t.target) && !orthogonal(V.get(t.target), target))) {
       return 'The targets of a fork are in different orthogonal regions.';
     }
-    if (target.type === 'join' && others(model.transitions.filter((t) => t.target === target.id)).some((t) => V.get(t.source)?.parent === source.parent)) {
+    if (target.type === 'join' && others(model.transitions.filter((t) => t.target === target.id)).some((t) => V.has(t.source) && !orthogonal(V.get(t.source), source))) {
       return 'The sources of a join are in different orthogonal regions.';
     }
     if (source.type === 'exitPoint' && !V.has(source.parent)) return 'An exit point of the state machine has no outgoing transitions: the submachine state using it continues from its reference.';
     if (source.type === 'entryPoint' && V.has(source.parent) && !isInside(target, source.parent)) return 'A transition leaving an entry point goes to a vertex inside its state.';
-    if (source.type === 'exitPoint' && V.has(source.parent) && (target.id === source.parent || isInside(target, source.parent))) return 'A transition leaving an exit point goes to a vertex outside its state.';
-    if (target.type === 'connectionPointRef' && refKind(target) === 'entry' && (source.id === target.parent || isInside(source, target.parent))) return 'A transition into an entry reference comes from outside its submachine state.';
+    // Back into the same state, as an external self-transition may (14.2.4.9): an exit point to its state or one of its
+    // entry points, and the submachine state or one of its exit references to an entry reference.
+    if (source.type === 'exitPoint' && V.has(source.parent) && isInside(target, source.parent) && !(target.type === 'entryPoint' && target.parent === source.parent)) return 'A transition leaving an exit point goes to a vertex outside its state, to the state itself or to one of its entry points.';
+    if (target.type === 'connectionPointRef' && refKind(target) === 'entry' && isInside(source, target.parent) && !(source.type === 'connectionPointRef' && refKind(source) === 'exit' && source.parent === target.parent)) return 'A transition into an entry reference comes from outside its submachine state, from the state itself or from one of its exit references.';
     if (source.type === 'entryPoint') {
       // One transition into each region of its state (of the machine, for the machine's own).
       const state = V.get(source.parent) || null;

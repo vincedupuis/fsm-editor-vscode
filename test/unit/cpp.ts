@@ -268,7 +268,8 @@ function driver(machines: string[], files: Map<string, string>): string {
     out.push('    while (std::getline(std::cin, line)) {');
     out.push('        std::istringstream in(line);', '        std::string cmd, arg, value;', '        in >> cmd >> arg >> value;');
     out.push('        try {');
-    out.push('            if (cmd == "start") machine.startMachine();');
+    // A machine without an initial pseudostate has no startMachine(): it is started through its entry points only.
+    out.push(h.includes('void startMachine()') ? '            if (cmd == "start") machine.startMachine();' : '            if (false) {}');
     for (const p of enumValues(h, `${m}EntryPoint`)) out.push(`            else if (cmd == "startAt" && arg == "${p}") machine.startMachineAt(${m}EntryPoint::${p});`);
     out.push('            else if (cmd == "resume") machine.resumeMachine();');
     out.push('            else if (cmd == "stop") machine.stopMachine();');

@@ -306,6 +306,10 @@ describe("webview: what the file can't hold is not offered", () => {
     await view.select('C.in');
     await view.drag(await handle(), await view.screenOf('X'));
     assert.ok(leaving(await view.nextEdit(0), 'C.in').some((t) => t.target === 'X'), 'entry point to inside its state');
+    // Back into its own state (14.2.4.9).
+    await view.select('C.out');
+    await view.drag(await handle(), await view.screenOf('C.in'));
+    assert.ok(leaving(await view.nextEdit(1), 'C.out').some((t) => t.target === 'C.in'), 'exit point to its own entry point');
     await view.select('M.stop');
     assert.equal(await view.page.locator('[data-handle="connect"]').count(), 0, "no handle on the machine's exit point");
     await view.close();

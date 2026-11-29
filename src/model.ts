@@ -194,7 +194,7 @@ export interface MachineAtOnce {
 }
 
 /** What is known about the machines referenced by submachine states, keyed by href. */
-export type SubmachineInfo = Record<string, { found: boolean; name?: string; file?: string; points: ConnectionPointInfo[]; defaultEntry?: boolean; atOnce?: MachineAtOnce }>;
+export type SubmachineInfo = Record<string, { found: boolean; name?: string; file?: string; points: ConnectionPointInfo[]; defaultEntry?: boolean; atOnce?: MachineAtOnce; recursive?: boolean }>;
 
 export function defaultModel(name = 'StateMachine', kind: FsmModel['kind'] = 'behavioral'): FsmModel {
   return {

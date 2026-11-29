@@ -114,11 +114,15 @@ with its tests.
 - TypeScript: do activities: the state completes when they end
 - C++: do activities: the state completes when they end
 
-### A composite state completes when every region reached its final state (14.2.3.6, 14.2.3.8.3)
+### A composite state completes when every region reached its final state and its do activities ended (14.2.3.6, 14.2.3.8.3)
 - TypeScript: an orthogonal state completes when every region has reached its final state
+- TypeScript: a composite or submachine state with a do activity completes once the activity has ended
 - C++: an orthogonal state completes when every region has reached its final state
+- C++: a composite or submachine state with a do activity completes once the activity has ended
 
-### A submachine state completes when its submachine reached its final state (14.2.3.8.3)
+### A submachine state completes when its submachine reached its final state and its do activities ended (14.2.3.8.3)
+- TypeScript: a composite or submachine state with a do activity completes once the activity has ended
+- C++: a composite or submachine state with a do activity completes once the activity has ended
 - TypeScript: Order and Payment: submachine with entry and exit point references
 - TypeScript: a submachine's do activity is ended through its parent, named by the submachine states leading to it
 - C++: Order and Payment: submachine with entry and exit point references
@@ -211,6 +215,10 @@ with its tests.
 - C++: entry and exit points of a composite state
 - C++: effects between the exits of several levels
 
+### An exit point can lead back into its own state, or to one of its entry points (14.2.4.9)
+- TypeScript: an exit point or exit reference can lead back into its own state
+- C++: an exit point or exit reference can lead back into its own state
+
 ### An exit point reached from several orthogonal regions acts as a join (14.2.3.7)
 - TypeScript: an exit point reached from several orthogonal regions waits for all of them, as a join
 - C++: an exit point reached from several orthogonal regions waits for all of them, as a join
@@ -221,6 +229,10 @@ with its tests.
 - C++: terminate: the source is left, then the machine stops
 - C++: terminate: the do activities of the states still active are aborted, without their exits
 - C++: terminate in a region: the other regions do not fire
+
+### A terminate inside a submachine terminates the whole machine (14.2.3.4.7, 14.2.3.7)
+- TypeScript: a terminate inside a submachine terminates the whole machine
+- C++: a terminate inside a submachine terminates the whole machine
 
 ## Submachines
 
@@ -234,6 +246,10 @@ with its tests.
 - TypeScript: an exit reference's branches are taken after the submachine left, [else] when no guard holds
 - C++: Order and Payment: submachine with entry and exit point references
 - C++: an exit reference's branches are taken after the submachine left, [else] when no guard holds
+
+### An exit reference can lead back into its own submachine state (14.2.4.9)
+- TypeScript: an exit point or exit reference can lead back into its own state
+- C++: an exit point or exit reference can lead back into its own state
 
 ### Each submachine state is an instance of its own (14.2.3.4.7)
 - TypeScript: two submachine states using the same machine are two instances, each with its own behaviors
@@ -262,6 +278,10 @@ The choices `docs/UML-CONFORMANCE.md` describes under "Not defined by UML".
 - TypeScript: several true guards on a junction: the first true branch in file order, else last
 - C++: several true guards on a choice: the first true branch in file order, else last
 - C++: several true guards on a junction: the first true branch in file order, else last
+
+### A local transition of a state with several regions (14.2.3.8.2)
+- TypeScript: a local transition from a state with several regions restarts only the target region
+- C++: a local transition from a state with several regions restarts only the target region
 
 ### Conflicting transitions (14.2.3.9.3, 14.2.3.9.4)
 - TypeScript: conflicting transitions of a state: the first enabled one in file order fires

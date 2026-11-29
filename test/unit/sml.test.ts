@@ -8,6 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { FsmModel } from '../../src/model';
 import { Case, build, generateSml, play, toolchain } from './cpp';
 import { ModelBuilder, root } from './harness';
+import { acts, alone, brief, contract, halter, halts, hop, inner, loopback, mixed, restart, shared, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -932,7 +933,7 @@ const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -1260,10 +1261,60 @@ describe('Boost.SML: semantics', () => {
     'the machine is in a state from before its entry behavior until after its exit behavior',
     check('InState', ['watch enterS', 'watch leaveS', 'start', 'e e', 'take => enterS[S],leaveS[S]']),
   );
+  it(
+    'a composite or submachine state with a do activity completes once the activity has ended',
+    check('Waits', ['start', 'e fin', 'take => startWork', 'active => C,Final', 'done work', 'take => stopWork', 'active => D', 'e toS', 'take => startWork2', 'active => S', 'done work2', 'take => stopWork2', 'active => D']),
+  );
+  it(
+    'a terminate inside a submachine terminates the whole machine',
+    check('Halts', ['start', 'take => startSpin', 'e k', 'take => stopSpin,onTerminate', 'terminated => 1']),
+  );
+  it(
+    'an exit point or exit reference can lead back into its own state',
+    check('Loopback', [
+      'start',
+      'take => eC,eC1',
+      'e x',
+      'take => xC1,xC,toIn,eC,eC2',
+      'e y',
+      'take => xC2,xC,toC,eC,eC1',
+      'e s',
+      'take => xC1,xC,eS,S.eW',
+      'e leave',
+      'take => S.xW,xS,qToE,eS,S.eW',
+      'e again',
+      'take => S.xW,xS,eS,S.eW',
+      'active => S',
+    ]),
+  );
 });
 
 // UML-CONFORMANCE.md, "Not defined by UML": what the generated code does where UML leaves it open.
 describe('Boost.SML: semantics UML leaves undefined', () => {
+  it(
+    'an event one region defers and another takes is consumed: not kept for the deferring region',
+    check('Shared', ['start', 'e e', 'take => takenB', 'e n', 'active => P,A2,B2']),
+  );
+  it(
+    "an internal transition of a state and a transition of its substate on the same event: only the substate's fires",
+    check('Inner', ['start', 'e e', 'take => inner', 'active => O,A2']),
+  );
+  it(
+    'a machine run by itself starts at an entry point, and on reaching an exit point stops and reports it',
+    check('Alone', ['listen', 'startAt in', 'take => viaIn', 'e quit', 'take => xA,@exit out', 'active => ']),
+  );
+  it(
+    'protocol machines with several regions: an event is a violation only when no region takes it',
+    check('Contract', ['start', 'e e', 'active => P,A2,B', 'e e', 'take => !precondition: e']),
+  );
+  it(
+    "a protocol machine with a behavioral submachine runs the submachine's behaviors",
+    check('Mixed', ['start', 'take => S.doIt', 'e go', 'take => S.act']),
+  );
+  it(
+    'a local transition from a state with several regions restarts only the target region',
+    check('Restart', ['start', 'e next', 'e up', 'clear', 'active => Player,Song2,Loud', 'e restart', 'take => xSong2,eSong1', 'active => Player,Song1,Loud']),
+  );
   for (const kind of ['Choice', 'Junction']) {
     it(
       `several true guards on a ${kind.toLowerCase()}: the first true branch in file order, else last`,
@@ -1481,6 +1532,9 @@ describe('Boost.SML: warnings and errors', () => {
     b.init(x, 'P_r0');
     b.init('Y', 'P_r1');
     b.t(p, x, { triggers: ['offer'], kind: 'local', action: 'go()' });
+    // A local transition of a state with several regions written in one region can't share its trigger with a
+    // transition leaving the state.
+    b.t(p, b.state('Out'), { triggers: ['offer'], guard: 'ok()' });
     b.t(x, x, { triggers: ['e'], guard: 'go()' });
     await assert.rejects(generateSml({ 'Bad.fsm': b.model }), (e: Error & { issues?: { message: string }[] }) => {
       assert.deepEqual(
@@ -1488,7 +1542,7 @@ describe('Boost.SML: warnings and errors', () => {
         [
           "Event 'offer': its method offer() clashes with a method of the generated class Bad; rename the event",
           "'go' is called both as a behavior and as a condition: in C++ it would be two methods go() returning void and bool; rename one of them",
-          "Transition 'P -> X (offer)': Boost.SML has no local transitions, and P has several regions, which a transition of one region cannot leave together",
+          "Transition 'P -> X (offer)': Boost.SML has no local transitions, and this one would leave several regions of P together, or shares its trigger with a transition that leaves P",
         ],
       );
       return true;

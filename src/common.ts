@@ -178,25 +178,55 @@ export interface FoundMachine {
 /**
  * The summaries of the machines `model`'s submachine states reference, for `validate`: `find` gives the machine at a
  * path from the file `key` (null: none). Each one's `atOnce` sees into its own submachines, and theirs, down to a
- * machine already on the way (a cycle of submachines, which validation reports).
+ * machine already on the way; one that leads back to a machine on the way is `recursive` (it would contain itself,
+ * which validation reports).
  */
 export async function submachineSummaries(
   key: string,
   model: FsmModel,
   find: (from: string, path: string) => Promise<FoundMachine | null>,
-  visiting: string[] = [key],
 ): Promise<SubmachineInfo> {
+  return (await summarize(key, model, find, [key])).info;
+}
+
+/** `submachineSummaries`, and the machines of `visiting` (from the first one down to `key`) reached again. */
+async function summarize(
+  key: string,
+  model: FsmModel,
+  find: (from: string, path: string) => Promise<FoundMachine | null>,
+  visiting: string[],
+): Promise<{ info: SubmachineInfo; reached: Set<string> }> {
   const info: SubmachineInfo = {};
+  const reached = new Set<string>();
   for (const path of new Set(model.vertices.filter((v) => v.type === 'state' && v.submachine).map((v) => v.submachine!))) {
     const m = await find(key, path);
     if (!m) {
       info[path] = { found: false, points: [] };
       continue;
     }
-    const seen = visiting.includes(m.key) ? undefined : atOnce(m.model, await submachineSummaries(m.key, m.model, find, [...visiting, m.key]));
-    info[path] = { found: true, name: m.name, ...(m.file !== undefined && { file: m.file }), points: m.points, defaultEntry: m.defaultEntry, ...(seen && { atOnce: seen }) };
+    let seen: MachineAtOnce | undefined;
+    let recursive: boolean;
+    if (visiting.includes(m.key)) {
+      reached.add(m.key);
+      recursive = true;
+    } else {
+      const inner = await summarize(m.key, m.model, find, [...visiting, m.key]);
+      seen = atOnce(m.model, inner.info);
+      const back = [...inner.reached].filter((k) => visiting.includes(k));
+      for (const k of back) reached.add(k);
+      recursive = back.length > 0;
+    }
+    info[path] = {
+      found: true,
+      name: m.name,
+      ...(m.file !== undefined && { file: m.file }),
+      points: m.points,
+      defaultEntry: m.defaultEntry,
+      ...(seen && { atOnce: seen }),
+      ...(recursive && { recursive }),
+    };
   }
-  return info;
+  return { info, reached };
 }
 
 /** The ids fsm-cli gives a model's elements (in its problems and generated code's traces), by the model's own ids. */

@@ -84,9 +84,13 @@ describe('fsm-editor-common', () => {
     const info = await submachineSummaries('Twice.fsm', twice, find);
     assert.deepEqual(info['Wraps.fsm'].atOnce, { default: { finishes: false, exits: ['out'] }, points: {} });
     assert.deepEqual(validate(twice, info).map((i) => i.message), ["Completion transitions form a cycle: 'S' -> 'S'. The machine would take them forever, without waiting for an event."]);
-    // Its own submachine: not seen into again.
-    const loop = await submachineSummaries('Loop.fsm', load(files['Loop.fsm']).model, find);
+    // Its own submachine: not seen into again, and reported.
+    const loopModel = load(files['Loop.fsm']).model;
+    const loop = await submachineSummaries('Loop.fsm', loopModel, find);
     assert.equal(loop['Loop.fsm'].found, true);
     assert.equal(loop['Loop.fsm'].atOnce, undefined);
+    assert.equal(loop['Loop.fsm'].recursive, true);
+    assert.deepEqual(validate(loopModel, loop).map((i) => i.message), ["Submachine state 'L' uses 'Loop.fsm', which uses this machine again (directly or through other machines): a machine can't contain itself."]);
+    assert.equal(info['Wraps.fsm'].recursive, undefined);
   });
 });

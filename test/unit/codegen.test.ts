@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadModel } from '../../src/common';
 import { FakeClock, GenerateFailure, ModelBuilder, codeModel, generate, idOf, load, recorder, root, run } from './harness';
+import { acts, alone, brief, contract, halter, halts, hop, inner, loopback, mixed, restart, shared, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -1038,10 +1039,134 @@ describe('semantics', () => {
     m.dispatch('e');
     assert.deepEqual(seen, [true, true]);
   });
+
+  it('a composite or submachine state with a do activity completes once the activity has ended', async () => {
+    const { Waits } = await load({ 'Waits.fsm': waits(), 'Brief.fsm': brief() });
+    const rec = recorder();
+    const m = new Waits(rec.actions);
+    m.start();
+    m.dispatch('fin');
+    assert.deepEqual(rec.take(), ['startWork']);
+    // The region reached its final state; C waits for its activity.
+    assert.deepEqual(m.activeStates, ['C', 'Final']);
+    m.activityDone('work');
+    assert.deepEqual(rec.take(), ['stopWork']);
+    assert.deepEqual(m.activeStates, ['D']);
+    m.dispatch('toS');
+    assert.deepEqual(rec.take(), ['startWork2']);
+    assert.deepEqual(m.activeStates, ['S']);
+    m.activityDone('work2');
+    assert.deepEqual(rec.take(), ['stopWork2']);
+    assert.deepEqual(m.activeStates, ['D']);
+  });
+
+  it('a terminate inside a submachine terminates the whole machine', async () => {
+    const { Halts } = await load({ 'Halts.fsm': halts(), 'Halter.fsm': halter() });
+    const rec = recorder();
+    const m = new Halts(rec.actions);
+    m.start();
+    assert.deepEqual(rec.take(), ['startSpin']);
+    m.dispatch('k');
+    // Not the other region's transition, nor the submachine's own onTerminate.
+    assert.deepEqual(rec.take(), ['stopSpin', 'onTerminate']);
+    assert.equal(m.isTerminated, true);
+    m.dispatch('k');
+    assert.deepEqual(rec.take(), []);
+  });
+
+  it('an exit point or exit reference can lead back into its own state', async () => {
+    const { Loopback } = await load({ 'Loopback.fsm': loopback(), 'Hop.fsm': hop() });
+    const rec = recorder();
+    const m = new Loopback(rec.actions);
+    m.start();
+    assert.deepEqual(rec.take(), ['eC', 'eC1']);
+    m.dispatch('x');
+    assert.deepEqual(rec.take(), ['xC1', 'xC', 'toIn', 'eC', 'eC2']);
+    m.dispatch('y');
+    assert.deepEqual(rec.take(), ['xC2', 'xC', 'toC', 'eC', 'eC1']);
+    m.dispatch('s');
+    assert.deepEqual(rec.take(), ['xC1', 'xC', 'eS', 'S.eW']);
+    m.dispatch('leave');
+    assert.deepEqual(rec.take(), ['S.xW', 'xS', 'qToE', 'eS', 'S.eW']);
+    m.dispatch('again');
+    assert.deepEqual(rec.take(), ['S.xW', 'xS', 'eS', 'S.eW']);
+    assert.deepEqual(m.activeStates, ['S']);
+  });
 });
 
 // UML-CONFORMANCE.md, "Not defined by UML": what the generated code does where UML leaves it open.
 describe('semantics UML leaves undefined', () => {
+  it('an event one region defers and another takes is consumed: not kept for the deferring region', async () => {
+    const { Shared } = await load({ 'Shared.fsm': shared() });
+    const rec = recorder();
+    const m = new Shared(rec.actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['takenB']);
+    m.dispatch('n');
+    assert.deepEqual(rec.take(), []);
+    assert.deepEqual(m.activeStates, ['P', 'A2', 'B2']);
+  });
+
+  it("an internal transition of a state and a transition of its substate on the same event: only the substate's fires", async () => {
+    const { Inner } = await load({ 'Inner.fsm': inner() });
+    const rec = recorder();
+    const m = new Inner(rec.actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['inner']);
+    assert.deepEqual(m.activeStates, ['O', 'A2']);
+  });
+
+  it('a machine run by itself starts at an entry point, and on reaching an exit point stops and reports it', async () => {
+    const { Alone } = await load({ 'Alone.fsm': alone() });
+    const rec = recorder();
+    const exits: string[] = [];
+    const m = new Alone(rec.actions, { onExitPoint: (p: string) => exits.push(p) });
+    m.startAt('in');
+    assert.deepEqual(rec.take(), ['viaIn']);
+    m.dispatch('quit');
+    assert.deepEqual(rec.take(), ['xA']);
+    assert.deepEqual(exits, ['out']);
+    assert.deepEqual(m.activeStates, []);
+  });
+
+  it('protocol machines with several regions: an event is a violation only when no region takes it', async () => {
+    const { Contract } = await load({ 'Contract.fsm': contract() });
+    const rec = recorder();
+    const m = new Contract(rec.actions);
+    m.start();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), []);
+    assert.deepEqual(m.activeStates, ['P', 'A2', 'B']);
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['!precondition: e']);
+  });
+
+  it("a protocol machine with a behavioral submachine runs the submachine's behaviors", async () => {
+    const { Mixed } = await load({ 'Mixed.fsm': mixed(), 'Acts.fsm': acts() });
+    const rec = recorder();
+    const m = new Mixed(rec.actions);
+    m.start();
+    assert.deepEqual(rec.take(), ['S.doIt']);
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['S.act']);
+  });
+
+  it('a local transition from a state with several regions restarts only the target region', async () => {
+    const { Restart } = await load({ 'Restart.fsm': restart() });
+    const rec = recorder();
+    const m = new Restart(rec.actions);
+    m.start();
+    m.dispatch('next');
+    m.dispatch('up');
+    rec.take();
+    assert.deepEqual(m.activeStates, ['Player', 'Song2', 'Loud']);
+    m.dispatch('restart');
+    assert.deepEqual(rec.take(), ['xSong2', 'eSong1']);
+    assert.deepEqual(m.activeStates, ['Player', 'Song1', 'Loud']);
+  });
+
   /** Actions recording every call, where an action named in `sends` dispatches its events to the machine. */
   function sender(sends: Record<string, string[]>, conditions: Record<string, boolean> = {}) {
     const rec = recorder(conditions);
