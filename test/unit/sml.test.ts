@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { FsmModel } from '../../src/model';
 import { Case, build, generateSml, play, toolchain } from './cpp';
 import { ModelBuilder, root } from './harness';
-import { acts, alone, brief, contract, halter, halts, hop, inner, loopback, mixed, restart, shared, waits } from './semanticsMachines';
+import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, loopback, mixed, ordered, picker, restart, shared, underneath, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -933,7 +933,7 @@ const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -1310,6 +1310,22 @@ describe('Boost.SML: semantics UML leaves undefined', () => {
   it(
     "a protocol machine with a behavioral submachine runs the submachine's behaviors",
     check('Mixed', ['start', 'take => S.doIt', 'e go', 'take => S.act']),
+  );
+  it(
+    'one event in orthogonal regions: of two transitions leaving a same state, the first in region order fires',
+    check('Clash', ['set ok 1', 'start', 'clear', 'e e', 'take => ok,xA,xC,xP,again,eP', 'active => P,A,C', 'e f', 'take => ok,xA,self', 'active => P,A,C']),
+  );
+  it(
+    'one event in orthogonal regions: a transition leaving its own composite state fires in region order too',
+    check('Ordered', ['start', 'clear', 'e e', 'take => xQ,q,eQ,xB,b', 'active => P,Q,Q1,B2']),
+  );
+  it(
+    "one event in orthogonal regions: a submachine's guards are evaluated first, its transitions fire at its state's place",
+    check('Picker', ['set g 1', 'start', 'clear', 'e e', 'take => S.g,act,S.subAct', 'active => P,A2,S']),
+  );
+  it(
+    "a substate's transition keeps a local transition of its enclosing state from firing, even in another region",
+    check('Underneath', ['start', 'clear', 'e e', 'take => inA', 'active => P,A,B1', 'e k', 'take => xB1,loc,eB2', 'active => P,A,B2']),
   );
   it(
     'a local transition from a state with several regions restarts only the target region',

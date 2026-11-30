@@ -281,7 +281,9 @@ The choices `docs/UML-CONFORMANCE.md` describes under "Not defined by UML".
 
 ### A local transition of a state with several regions (14.2.3.8.2)
 - TypeScript: a local transition from a state with several regions restarts only the target region
+- TypeScript: a substate's transition keeps a local transition of its enclosing state from firing, even in another region
 - C++: a local transition from a state with several regions restarts only the target region
+- C++: a substate's transition keeps a local transition of its enclosing state from firing, even in another region
 
 ### Conflicting transitions (14.2.3.9.3, 14.2.3.9.4)
 - TypeScript: conflicting transitions of a state: the first enabled one in file order fires
@@ -289,7 +291,13 @@ The choices `docs/UML-CONFORMANCE.md` describes under "Not defined by UML".
 
 ### One event in several orthogonal regions (14.2.3.9.1)
 - TypeScript: one event in orthogonal regions: the transitions fire in region order; of two leaving the state, the first
+- TypeScript: one event in orthogonal regions: of two transitions leaving a same state, the first in region order fires
+- TypeScript: one event in orthogonal regions: a transition leaving its own composite state fires in region order too
+- TypeScript: one event in orthogonal regions: a submachine's guards are evaluated first, its transitions fire at its state's place
 - C++: one event in orthogonal regions: of two transitions leaving the state, the first fires
+- C++: one event in orthogonal regions: of two transitions leaving a same state, the first in region order fires
+- C++: one event in orthogonal regions: a transition leaving its own composite state fires in region order too
+- C++: one event in orthogonal regions: a submachine's guards are evaluated first, its transitions fire at its state's place
 
 ### Simultaneous completion events (14.2.3.8.3)
 - TypeScript: simultaneous completion events: in the order their states completed, all before the next event

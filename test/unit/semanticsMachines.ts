@@ -190,3 +190,80 @@ export function mixed(): FsmModel {
   b.init(s);
   return b.model;
 }
+
+/**
+ * One event in two regions of P, the two transitions leaving a same state: on e, A leaves P and re-enters it while C
+ * stays in its region; on f, A stays in its region while C leaves P. Only the first in region order fires (without
+ * a guard on one of them, that is a validation error).
+ */
+export function clash(): FsmModel {
+  const b = new ModelBuilder('Clash');
+  const p = b.state('P', 'r_root', { entry: 'eP()', exit: 'xP()' }, 2);
+  const out = b.state('Out');
+  const a = b.state('A', 'P_r0', { exit: 'xA()' });
+  const c = b.state('C', 'P_r1', { exit: 'xC()' });
+  const c2 = b.state('C2', 'P_r1');
+  b.init(p);
+  b.init(a, 'P_r0');
+  b.init(c, 'P_r1');
+  b.t(a, p, { triggers: ['e'], action: 'again()' });
+  b.t(c, c2, { triggers: ['e'], guard: 'ok()', action: 'stay()' });
+  b.t(a, a, { triggers: ['f'], action: 'self()' });
+  b.t(c, out, { triggers: ['f'], guard: 'ok()', action: 'leave()' });
+  b.t(out, p, { triggers: ['back'] });
+  return b.model;
+}
+
+/** One event in two regions of P, region 0's transition leaving its own composite state Q: region order still. */
+export function ordered(): FsmModel {
+  const b = new ModelBuilder('Ordered');
+  const p = b.state('P', 'r_root', {}, 2);
+  const q = b.state('Q', 'P_r0', { entry: 'eQ()', exit: 'xQ()' }, 1);
+  const q1 = b.state('Q1', 'Q_r0');
+  const bb = b.state('B', 'P_r1', { exit: 'xB()' });
+  const b2 = b.state('B2', 'P_r1');
+  b.init(p);
+  b.init(q, 'P_r0');
+  b.init(q1, 'Q_r0');
+  b.init(bb, 'P_r1');
+  b.t(q1, q, { triggers: ['e'], action: 'q()' });
+  b.t(bb, b2, { triggers: ['e'], action: 'b()' });
+  return b.model;
+}
+
+/** A submachine whose transition has a guard, for Picker. */
+export function chooser(): FsmModel {
+  const b = new ModelBuilder('Chooser');
+  const x = b.state('X');
+  b.init(x);
+  b.t(x, b.state('Y'), { triggers: ['e'], guard: 'g()', action: 'subAct()' });
+  return b.model;
+}
+
+/** One event in two regions, the second a submachine state (Chooser): every guard first, then region order. */
+export function picker(): FsmModel {
+  const b = new ModelBuilder('Picker');
+  const p = b.state('P', 'r_root', {}, 2);
+  const a = b.state('A', 'P_r0');
+  const s = b.state('S', 'P_r1', { submachine: 'Chooser.fsm' });
+  b.init(p);
+  b.init(a, 'P_r0');
+  b.init(s, 'P_r1');
+  b.t(a, b.state('A2', 'P_r0'), { triggers: ['e'], action: 'act()' });
+  return b.model;
+}
+
+/** A local transition of P into one of its regions, and an internal transition of a substate in another, on e. */
+export function underneath(): FsmModel {
+  const b = new ModelBuilder('Underneath');
+  const p = b.state('P', 'r_root', {}, 2);
+  const a = b.state('A', 'P_r0');
+  const b1 = b.state('B1', 'P_r1', { exit: 'xB1()' });
+  const b2 = b.state('B2', 'P_r1', { entry: 'eB2()' });
+  b.init(p);
+  b.init(a, 'P_r0');
+  b.init(b1, 'P_r1');
+  b.t(a, a, { triggers: ['e'], kind: 'internal', action: 'inA()' });
+  b.t(p, b2, { triggers: ['e', 'k'], kind: 'local', action: 'loc()' });
+  return b.model;
+}

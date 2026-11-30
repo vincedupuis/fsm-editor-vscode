@@ -171,4 +171,12 @@ export class FakeClock {
     this.timers.clear();
     for (const t of list) t.callback();
   }
+
+  /** Fires the pending timers of the shortest delay, in the order they were started. */
+  fireNext(): void {
+    const least = Math.min(...this.pending);
+    const due = [...this.timers].filter(([, t]) => t.ms === least);
+    for (const [id] of due) this.timers.delete(id);
+    for (const [, t] of due) t.callback();
+  }
 }

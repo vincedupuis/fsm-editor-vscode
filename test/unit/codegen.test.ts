@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadModel } from '../../src/common';
 import { FakeClock, GenerateFailure, ModelBuilder, codeModel, generate, idOf, load, recorder, root, run } from './harness';
-import { acts, alone, brief, contract, halter, halts, hop, inner, loopback, mixed, restart, shared, waits } from './semanticsMachines';
+import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, loopback, mixed, ordered, picker, restart, shared, underneath, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -1151,6 +1151,56 @@ describe('semantics UML leaves undefined', () => {
     assert.deepEqual(rec.take(), ['S.doIt']);
     m.dispatch('go');
     assert.deepEqual(rec.take(), ['S.act']);
+  });
+
+  it('one event in orthogonal regions: of two transitions leaving a same state, the first in region order fires', async () => {
+    const { Clash } = await load({ 'Clash.fsm': clash() });
+    const rec = recorder({ ok: true });
+    const m = new Clash(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['ok', 'xA', 'xC', 'xP', 'again', 'eP']);
+    assert.deepEqual(m.activeStates, ['P', 'A', 'C']);
+    m.dispatch('f');
+    assert.deepEqual(rec.take(), ['ok', 'xA', 'self']);
+    assert.deepEqual(m.activeStates, ['P', 'A', 'C']);
+  });
+
+  it('one event in orthogonal regions: a transition leaving its own composite state fires in region order too', async () => {
+    const { Ordered } = await load({ 'Ordered.fsm': ordered() });
+    const rec = recorder();
+    const m = new Ordered(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['xQ', 'q', 'eQ', 'xB', 'b']);
+    assert.deepEqual(m.activeStates, ['P', 'Q', 'Q1', 'B2']);
+  });
+
+  it("one event in orthogonal regions: a submachine's guards are evaluated first, its transitions fire at its state's place", async () => {
+    const { Picker } = await load({ 'Picker.fsm': picker(), 'Chooser.fsm': chooser() });
+    const rec = recorder({ g: true });
+    const m = new Picker(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['S.g', 'act', 'S.subAct']);
+    assert.deepEqual(m.activeStates, ['P', 'A2', 'S']);
+  });
+
+  it("a substate's transition keeps a local transition of its enclosing state from firing, even in another region", async () => {
+    const { Underneath } = await load({ 'Underneath.fsm': underneath() });
+    const rec = recorder();
+    const m = new Underneath(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['inA']);
+    assert.deepEqual(m.activeStates, ['P', 'A', 'B1']);
+    m.dispatch('k');
+    assert.deepEqual(rec.take(), ['xB1', 'loc', 'eB2']);
+    assert.deepEqual(m.activeStates, ['P', 'A', 'B2']);
   });
 
   it('a local transition from a state with several regions restarts only the target region', async () => {

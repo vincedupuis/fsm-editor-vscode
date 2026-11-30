@@ -1,10 +1,10 @@
 /**
  * Random machines against the rule "no run-time surprises": every machine the validator accepts must run without
- * throwing or getting stuck in a run-to-completion step, and a behavioral machine without reporting a constraint
- * violation (it has none to report; a protocol machine reports the events it doesn't allow, as it should). Machines are
- * built from a seed, behavioral or protocol, some with submachine states using a second machine; the ones with errors
- * are dropped, and the others are generated with ts.jinja and driven with random events, timers, ends of do
- * activities and guard values.
+ * throwing or getting stuck in a run-to-completion step, and a behavioral machine (or submachine) without reporting a
+ * constraint violation (it has none to report; a protocol machine reports the events it doesn't allow, as it should).
+ * Machines are built from a seed (randomMachines.ts); the ones with errors are dropped, and the others are generated
+ * with ts.jinja, started by default or at their own entry point, and driven with random events, timers (all of them,
+ * or the next ones), ends of do activities and guard values.
  *
  * FSM_FUZZ=<count> runs that many seeds (default 300). A failure names its seed and holds the machines' files.
  */
@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { FsmModel } from '../../src/model';
 import { FakeClock, bundled, fileOf, load, run } from './harness';
-import { CONDITIONS, EVENTS, machines, random } from './randomMachines';
+import { CONDITIONS, activitiesOf, eventsOf, hasEntry, machines, random } from './randomMachines';
 
 /** Trace calls allowed in one call of the machine before it counts as stuck. */
 const STEP_LIMIT = 20_000;
@@ -30,18 +30,32 @@ async function drive(models: FsmModel[], seed: number): Promise<string | undefin
   const conditions: Record<string, boolean> = {};
   const log: string[] = [];
   let traces = 0;
-  const actions: any = new Proxy(
-    {},
-    {
-      get: (_, name) => {
-        if (typeof name !== 'string' || name === 'then') return undefined;
-        // A submachine state's actions are the same recorder.
-        if (name === 'submachines') return new Proxy({}, { get: () => actions });
-        if (name === 'onConstraintViolation') return (kind: string, element: string) => log.push(`!${kind}: ${element}`);
-        return () => (CONDITIONS.includes(name) ? !!conditions[name] : undefined);
+  // A submachine state's actions answer the same conditions; only a behavioral machine's constraint violations count.
+  const make = (x: FsmModel): any =>
+    new Proxy(
+      {},
+      {
+        get: (_, name) => {
+          if (typeof name !== 'string' || name === 'then') return undefined;
+          if (name === 'submachines')
+            return new Proxy(
+              {},
+              {
+                get: (__, state) => {
+                  const v = x.vertices.find((y) => y.name === state && y.submachine);
+                  return make(models.find((m) => v?.submachine === `${m.name}.fsm`) ?? x);
+                },
+              },
+            );
+          if (name === 'onConstraintViolation')
+            return (kind: string, element: string) => {
+              if (x.kind === 'behavioral') log.push(`!${kind}: ${element} (${x.name})`);
+            };
+          return () => (CONDITIONS.includes(name) ? !!conditions[name] : undefined);
+        },
       },
-    },
-  );
+    );
+  const actions = make(main);
   const clock = new FakeClock();
   const m = new Machine(actions, {
     clock,
@@ -49,18 +63,8 @@ async function drive(models: FsmModel[], seed: number): Promise<string | undefin
       if (++traces > STEP_LIMIT) throw new Stuck(`more than ${STEP_LIMIT} steps in one call`);
     },
   });
-  // The events of the machine and of the submachines it uses.
-  const used = models.filter((x, i) => i === 0 || main.vertices.some((v) => v.submachine === `${x.name}.fsm`));
-  const events = [...new Set(used.flatMap((x) => x.transitions.flatMap((t) => t.triggers)).filter((e) => EVENTS.includes(e)))];
-  const own = (x: FsmModel) => [...new Set(x.vertices.flatMap((v) => (v.doActivity ? [v.doActivity.replace('()', '')] : [])))];
-  // A submachine's, named by the submachine state leading to it.
-  const activities = [
-    ...own(main),
-    ...main.vertices.flatMap((v) => {
-      const sub = models.find((x) => v.submachine === `${x.name}.fsm`);
-      return sub ? own(sub).map((a) => `${v.name}.${a}`) : [];
-    }),
-  ];
+  const events = eventsOf(models);
+  const activities = activitiesOf(models);
   const steps: string[] = [];
   const step = (what: string, f: () => void) => {
     steps.push(what);
@@ -68,13 +72,15 @@ async function drive(models: FsmModel[], seed: number): Promise<string | undefin
     f();
   };
   try {
-    step('start', () => m.start());
+    if (hasEntry(models) && r.chance(0.5)) step('startAt p_in', () => m.startAt('p_in'));
+    else step('start', () => m.start());
     for (let i = 0; i < OPERATIONS && !m.isTerminated && !m.isFinished; i++) {
       const op = r.int(10);
       if (op < 5 && events.length) {
         const e = r.pick(events);
         step(`dispatch ${e}`, () => m.dispatch(e));
-      } else if (op < 7) step('fire timers', () => clock.fire());
+      } else if (op < 6) step('fire timers', () => clock.fire());
+      else if (op < 7) step('fire the next timers', () => clock.fireNext());
       else if (op < 8 && activities.length) {
         const a = r.pick(activities);
         step(`activityDone ${a}`, () => m.activityDone(a));
@@ -83,7 +89,7 @@ async function drive(models: FsmModel[], seed: number): Promise<string | undefin
         conditions[g] = !conditions[g];
         steps.push(`${g} = ${conditions[g]}`);
       }
-      if (log.length && main.kind === 'behavioral') return `${log.join(', ')} after ${steps.join('; ')}`;
+      if (log.length) return `${log.join(', ')} after ${steps.join('; ')}`;
     }
   } catch (e) {
     return `${e instanceof Stuck ? 'stuck' : 'threw'}: ${(e as Error).message} after ${steps.join('; ')}`;

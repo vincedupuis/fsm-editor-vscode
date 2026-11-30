@@ -9,7 +9,8 @@
  * `e <event>`, `set <condition> 0|1`, `sends <action> <event>` (the action
  * sends the event to the machine when called, after the events added before it),
  * `watch <action>` (record the action's calls with the states active then, as
- * `<action>[<state>,…]`), `fire` (every pending timer), `done
+ * `<action>[<state>,…]`), `fire` (every pending timer), `fireNext` (the pending
+ * timers of the shortest delay, in the order they were started), `done
  * <activity>`, `clear` (forget the calls so far), and queries that print one
  * line: `take` (calls since the last take or clear), `active`, `pending`
  * (delays of the pending timers), `finished`, `terminated`. A C++ exception
@@ -282,6 +283,13 @@ function driver(machines: string[], files: Map<string, string>): string {
     out.push('            else if (cmd == "watch") log.watched.insert(arg);');
     out.push('            else if (cmd == "fire") {');
     out.push('                auto due = log.timers;', '                log.timers.clear();', '                for (auto& t : due) t.second.second();', '            }');
+    out.push('            else if (cmd == "fireNext") {');
+    out.push('                long long least = -1;', '                for (auto& t : log.timers) if (least < 0 || t.second.first < least) least = t.second.first;');
+    out.push('                std::vector<std::function<void()>> due;');
+    out.push('                for (auto it = log.timers.begin(); it != log.timers.end();) {');
+    out.push('                    if (it->second.first != least) { ++it; continue; }');
+    out.push('                    due.push_back(std::move(it->second.second));', '                    it = log.timers.erase(it);', '                }');
+    out.push('                for (auto& f : due) f();', '            }');
     out.push('            else if (cmd == "take") { std::cout << "take: " << join(log.calls) << "\\n"; log.calls.clear(); }');
     out.push('            else if (cmd == "clear") log.calls.clear();');
     out.push('            else if (cmd == "active") {');

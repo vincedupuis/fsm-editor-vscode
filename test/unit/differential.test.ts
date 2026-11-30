@@ -1,7 +1,7 @@
 /**
  * The two bundled templates against each other: random machines the validator accepts (randomMachines.ts) are
- * generated with ts.jinja and with sml.jinja, and driven with the same random script (events, timers, ends of do
- * activities, guard values). After every step, both must have called the same actions and conditions, in the same
+ * generated with ts.jinja and with sml.jinja, started by default or at their own entry point, and driven with the same
+ * random script (events, timers (all of them, or the next ones), ends of do activities, guard values). After every step, both must have called the same actions and conditions, in the same
  * order, and have the same active states. A difference is a bug in one template, or a choice UML leaves open that
  * they make differently.
  *
@@ -15,7 +15,7 @@ import { it } from 'node:test';
 import { FsmModel } from '../../src/model';
 import { Case, build, generateSml, play, toolchain } from './cpp';
 import { FakeClock, bundled, fileOf, load, recorder, run } from './harness';
-import { CONDITIONS, EVENTS, machines, random } from './randomMachines';
+import { CONDITIONS, activitiesOf, eventsOf, hasEntry, machines, random } from './randomMachines';
 
 /** Operations run on each machine. */
 const OPERATIONS = 40;
@@ -35,17 +35,8 @@ async function typescript(models: FsmModel[], seed: number): Promise<string[] | 
   const clock = new FakeClock();
   const m = new classes[main.name](rec.actions, { clock });
   const r = random(seed ^ 0x2545f491);
-  const own = (x: FsmModel) => [...new Set(x.vertices.flatMap((v) => (v.doActivity ? [v.doActivity.replace('()', '')] : [])))];
-  const activities = [
-    ...own(main),
-    ...main.vertices.flatMap((v) => {
-      const sub = models.find((x) => v.submachine === `${x.name}.fsm`);
-      return sub ? own(sub).map((a) => `${v.name}.${a}`) : [];
-    }),
-  ];
-  // The events of the machine and of the submachines it uses.
-  const used = models.filter((x, i) => i === 0 || main.vertices.some((v) => v.submachine === `${x.name}.fsm`));
-  const events = [...new Set(used.flatMap((x) => x.transitions.flatMap((t) => t.triggers)).filter((e) => EVENTS.includes(e)))];
+  const activities = activitiesOf(models);
+  const events = eventsOf(models);
   const script: string[] = [];
   const step = (command: string, f: () => void) => {
     script.push(command);
@@ -53,13 +44,15 @@ async function typescript(models: FsmModel[], seed: number): Promise<string[] | 
     script.push(`take => ${rec.take().join(',')}`, `active => ${m.activeStates.join(',')}`);
   };
   try {
-    step('start', () => m.start());
+    if (hasEntry(models) && r.chance(0.5)) step('startAt p_in', () => m.startAt('p_in'));
+    else step('start', () => m.start());
     for (let i = 0; i < OPERATIONS; i++) {
       const op = r.int(10);
       if (op < 5 && events.length) {
         const e = r.pick(events);
         step(`e ${e}`, () => m.dispatch(e));
-      } else if (op < 7) step('fire', () => clock.fire());
+      } else if (op < 6) step('fire', () => clock.fire());
+      else if (op < 7) step('fireNext', () => clock.fireNext());
       else if (op < 8 && activities.length) {
         const a = r.pick(activities);
         // The C++ enum names a submachine's activity with _ (Run_work for Run.work).
