@@ -282,8 +282,10 @@ The choices `docs/UML-CONFORMANCE.md` describes under "Not defined by UML".
 ### A local transition of a state with several regions (14.2.3.8.2)
 - TypeScript: a local transition from a state with several regions restarts only the target region
 - TypeScript: a substate's transition keeps a local transition of its enclosing state from firing, even in another region
+- TypeScript: a transition leaving a state with several regions and a local transition of it, on one event: the first enabled fires
 - C++: a local transition from a state with several regions restarts only the target region
 - C++: a substate's transition keeps a local transition of its enclosing state from firing, even in another region
+- C++: a transition leaving a state with several regions and a local transition of it, on one event: the first enabled fires
 
 ### Conflicting transitions (14.2.3.9.3, 14.2.3.9.4)
 - TypeScript: conflicting transitions of a state: the first enabled one in file order fires

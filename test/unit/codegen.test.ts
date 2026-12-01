@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadModel } from '../../src/common';
 import { FakeClock, GenerateFailure, ModelBuilder, codeModel, generate, idOf, load, recorder, root, run } from './harness';
-import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, loopback, mixed, ordered, picker, restart, shared, underneath, waits } from './semanticsMachines';
+import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, loopback, mixed, ordered, picker, restart, shared, sharer, underneath, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -1201,6 +1201,21 @@ describe('semantics UML leaves undefined', () => {
     m.dispatch('k');
     assert.deepEqual(rec.take(), ['xB1', 'loc', 'eB2']);
     assert.deepEqual(m.activeStates, ['P', 'A', 'B2']);
+  });
+
+  it('a transition leaving a state with several regions and a local transition of it, on one event: the first enabled fires', async () => {
+    const { Sharer } = await load({ 'Sharer.fsm': sharer() });
+    const rec = recorder({ g: false });
+    const m = new Sharer(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['g', 'xB1', 'loc', 'eB2']);
+    assert.deepEqual(m.activeStates, ['P', 'A', 'B2']);
+    rec.conditions.g = true;
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['g', 'xA', 'xP', 'leave', 'eOut']);
+    assert.deepEqual(m.activeStates, ['Out']);
   });
 
   it('a local transition from a state with several regions restarts only the target region', async () => {

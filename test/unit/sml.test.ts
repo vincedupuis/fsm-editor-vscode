@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { FsmModel } from '../../src/model';
 import { Case, build, generateSml, play, toolchain } from './cpp';
 import { ModelBuilder, root } from './harness';
-import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, loopback, mixed, ordered, picker, restart, shared, underneath, waits } from './semanticsMachines';
+import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, loopback, mixed, ordered, picker, restart, shared, sharer, underneath, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -933,7 +933,7 @@ const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath(), sharer()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -1328,6 +1328,10 @@ describe('Boost.SML: semantics UML leaves undefined', () => {
     check('Underneath', ['start', 'clear', 'e e', 'take => inA', 'active => P,A,B1', 'e k', 'take => xB1,loc,eB2', 'active => P,A,B2']),
   );
   it(
+    'a transition leaving a state with several regions and a local transition of it, on one event: the first enabled fires',
+    check('Sharer', ['start', 'clear', 'e e', 'take => g,xB1,loc,eB2', 'active => P,A,B2', 'set g 1', 'e e', 'take => g,xA,xP,leave,eOut', 'active => Out']),
+  );
+  it(
     'a local transition from a state with several regions restarts only the target region',
     check('Restart', ['start', 'e next', 'e up', 'clear', 'active => Player,Song2,Loud', 'e restart', 'take => xSong2,eSong1', 'active => Player,Song1,Loud']),
   );
@@ -1548,17 +1552,20 @@ describe('Boost.SML: warnings and errors', () => {
     b.init(x, 'P_r0');
     b.init('Y', 'P_r1');
     b.t(p, x, { triggers: ['offer'], kind: 'local', action: 'go()' });
-    // A local transition of a state with several regions written in one region can't share its trigger with a
-    // transition leaving the state.
-    b.t(p, b.state('Out'), { triggers: ['offer'], guard: 'ok()' });
     b.t(x, x, { triggers: ['e'], guard: 'go()' });
+    // A local completion transition of a state with several regions, written in one region, can't go with a
+    // completion transition leaving the state: they aren't picked.
+    b.t(x, b.vertex('final', 'P_r0'), { triggers: ['f'] });
+    b.t('Y', b.vertex('final', 'P_r1'), { triggers: ['f'] });
+    b.t(p, x, { kind: 'local' });
+    b.t(p, b.state('Out'), { guard: 'ok()' });
     await assert.rejects(generateSml({ 'Bad.fsm': b.model }), (e: Error & { issues?: { message: string }[] }) => {
       assert.deepEqual(
         e.issues?.filter((i) => (i as { severity?: string }).severity === "error").map((i) => i.message),
         [
           "Event 'offer': its method offer() clashes with a method of the generated class Bad; rename the event",
           "'go' is called both as a behavior and as a condition: in C++ it would be two methods go() returning void and bool; rename one of them",
-          "Transition 'P -> X (offer)': Boost.SML has no local transitions, and this one would leave several regions of P together, or shares its trigger with a transition that leaves P",
+          "Transition 'P -> X': Boost.SML has no local transitions, and this one would leave several regions of P together, or is a completion transition along with one that leaves P",
         ],
       );
       return true;

@@ -267,3 +267,20 @@ export function underneath(): FsmModel {
   b.t(p, b2, { triggers: ['e', 'k'], kind: 'local', action: 'loc()' });
   return b.model;
 }
+
+/** A transition of P leaving it and a local transition of P into one of its regions, on e: the first enabled fires. */
+export function sharer(): FsmModel {
+  const b = new ModelBuilder('Sharer');
+  const p = b.state('P', 'r_root', { exit: 'xP()' }, 2);
+  const out = b.state('Out', 'r_root', { entry: 'eOut()' });
+  const a = b.state('A', 'P_r0', { exit: 'xA()' });
+  const b1 = b.state('B1', 'P_r1', { exit: 'xB1()' });
+  const b2 = b.state('B2', 'P_r1', { entry: 'eB2()' });
+  b.init(p);
+  b.init(a, 'P_r0');
+  b.init(b1, 'P_r1');
+  b.t(p, out, { triggers: ['e'], guard: 'g()', action: 'leave()' });
+  b.t(p, b2, { triggers: ['e'], kind: 'local', action: 'loc()' });
+  b.t(out, p, { triggers: ['back'] });
+  return b.model;
+}
