@@ -1579,11 +1579,8 @@ ${scene(true)}
     }
     render();
     if (tool) {
-      const t = TOOL_BY_ID.get(tool);
       if (tool === 'transition') toast('Drag from a source to a target. Esc to cancel.');
       else if (tool === 'region') toast('Click a state to add a region to it.');
-      else if (t && (tool === 'entryPoint' || tool === 'exitPoint')) toast(`Click a state's border, or empty canvas for a connection point of the state machine itself.`);
-      else if (tool === 'connectionPointRef') toast('Click the border of a submachine state.');
     }
   }
   function toolDone() {
