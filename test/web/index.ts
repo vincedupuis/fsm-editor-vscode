@@ -248,6 +248,24 @@ export async function run(): Promise<void> {
     await waitFor('the layout file moved', async () => ((await exists('moved/Renamed.fsm.layout')) && !(await exists('Renamed.fsm.layout')) ? true : undefined), 10000);
   });
 
+  await scenario('files-follow-name', async () => {
+    await write('Pay.fsm', await read('Payment.fsm'));
+    await write('Pay.fsm.layout', await read('Payment.fsm.layout'));
+    await write('Shop.fsm', (await read('Order.fsm')).replace('"submachine": "Payment.fsm"', '"submachine": "Pay.fsm"'));
+    await write('Shop.fsm.layout', await read('Order.fsm.layout'));
+    await openDiagram('Pay.fsm');
+    const model = api.openModel(file('Pay.fsm'))!;
+    model.name = 'Checkout';
+    const refused = api.edit(file('Pay.fsm'), JSON.stringify(model));
+    assert(!refused, `the new name is taken: ${refused}`);
+    await waitFor('the diagram marked changed', () => (diagramTab('Pay.fsm')?.isDirty ? true : undefined));
+    await command('workbench.action.files.save');
+    await waitFor('the files renamed', async () => ((await exists('Checkout.fsm')) && (await exists('Checkout.fsm.layout')) && !(await exists('Pay.fsm')) && !(await exists('Pay.fsm.layout')) ? true : undefined), 10000);
+    assert((await read('Checkout.fsm')).includes('"name": "Checkout"'), 'Checkout.fsm holds the machine');
+    await waitFor('Shop.fsm uses Checkout.fsm', async () => ((await read('Shop.fsm')).includes('"submachine": "Checkout.fsm"') ? true : undefined), 10000);
+    await command('workbench.action.closeAllEditors');
+  });
+
   await scenario('new-state-machine', async () => {
     // File › New File… › State Machine.
     assert(contributes.menus['file/newFile']?.some((m) => m.command === 'fsmEditor.newUntitled'), 'State Machine is in File › New File…');

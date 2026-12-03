@@ -87,3 +87,20 @@ const decoder = new TextDecoder();
 
 export const encodeText = (text: string): Uint8Array => encoder.encode(text);
 export const decodeText = (bytes: Uint8Array): string => decoder.decode(bytes);
+
+/**
+ * The text of the model file at `file` with its submachine paths that lead to `from` leading to `to` instead (all three
+ * absolute `/`-separated paths), the rest of the text unchanged; `text` itself when none leads there.
+ */
+export function retargetSubmachines(text: string, file: string, from: string, to: string): string {
+  const dir = dirname(file);
+  return text.replace(/("submachine"\s*:\s*)("(?:[^"\\]|\\.)*")/g, (all, key: string, value: string) => {
+    let path: unknown;
+    try {
+      path = JSON.parse(value);
+    } catch {
+      return all;
+    }
+    return typeof path === 'string' && path && joinPath(dir, path) === from ? key + JSON.stringify(relative(dir, to)) : all;
+  });
+}

@@ -4,7 +4,7 @@ import { ExtractError, extractSubmachine, namesInside, proposedName } from './ex
 import { DiffSession, MergeFiles, MergeSession, Pane, Texts } from './sessions';
 import { ConnectionPointInfo, FsmModel, MachineInfo, SubmachineInfo, defaultModel, hasDefaultEntry, machineConnectionPoints, normalizeModel } from './model';
 import { TraceView } from './trace/replay';
-import { basename, decodeText, dirname, encodeText, joinPath, relative } from './util';
+import { basename, decodeText, dirname, encodeText, joinPath, relative, retargetSubmachines } from './util';
 import { showError } from './errors';
 
 /**
@@ -504,6 +504,64 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
     }
     document.saved = state;
     document.changed.fire();
+    // Once VS Code has taken the save: the files take the machine's name.
+    setTimeout(() => void this.followName(document), 0);
+  }
+
+  /**
+   * After a save: a machine whose name isn't its files' renames them (`<name>.fsm` and, through the rename of the model
+   * file, `<name>.fsm.layout`), and the workspace's machines that use it as a submachine follow, except those with
+   * unsaved changes (named in a warning). Not when a file already has the new name.
+   */
+  private async followName(doc: FsmDocument) {
+    if (doc.readonly || doc.dirty || doc.merge || doc.uri.scheme === 'untitled' || doc.state.json === undefined || !this.documents.has(doc.uri.toString())) return;
+    const name = (JSON.parse(doc.state.json) as FsmModel).name;
+    const current = basename(doc.uri.path, '.fsm');
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || name === current) return;
+    const from = doc.uri;
+    const to = uriWithPath(from, joinPath(dirname(from.path), `${name}.fsm`));
+    // A change of case only is the same file on a file system that ignores case.
+    if (name.toLowerCase() !== current.toLowerCase()) {
+      const taken = [to, layoutUriOf(to)].find((u) => this.documents.has(u.toString())) ?? (await this.firstExisting([to, layoutUriOf(to)]));
+      if (taken) {
+        void vscode.window.showWarningMessage(`${basename(from.path)} keeps its name: ${basename(taken.path)} already exists.`);
+        return;
+      }
+    }
+    const rename = new vscode.WorkspaceEdit();
+    rename.renameFile(from, to);
+    if (!(await vscode.workspace.applyEdit(rename))) {
+      void showError(`${basename(from.path)} could not be renamed ${basename(to.path)}.`);
+      return;
+    }
+    const skipped: string[] = [];
+    for (const uri of vscode.workspace.workspaceFolders?.length ? await vscode.workspace.findFiles('**/*.fsm', '**/node_modules/**') : []) {
+      if (uri.scheme !== from.scheme || uri.authority !== from.authority || uri.path === to.path) continue;
+      const textDoc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+      const text = textDoc ? textDoc.getText() : await this.readText(uri);
+      if (text === undefined) continue;
+      const retargeted = retargetSubmachines(text, uri.path, from.path, to.path);
+      if (retargeted === text) continue;
+      if (textDoc?.isDirty || this.documents.get(uri.toString())?.dirty) {
+        skipped.push(basename(uri.path));
+        continue;
+      }
+      await vscode.workspace.fs.writeFile(uri, encodeText(retargeted));
+    }
+    if (skipped.length) void vscode.window.showWarningMessage(`Still using ${basename(from.path)} as a submachine, as they have unsaved changes: ${skipped.join(', ')}.`);
+  }
+
+  /** The first of `uris` that exists. */
+  private async firstExisting(uris: vscode.Uri[]): Promise<vscode.Uri | undefined> {
+    for (const uri of uris) {
+      try {
+        await vscode.workspace.fs.stat(uri);
+        return uri;
+      } catch {
+        // not there
+      }
+    }
+    return undefined;
   }
 
   async saveCustomDocumentAs(document: FsmDocument, destination: vscode.Uri, _cancellation: vscode.CancellationToken): Promise<void> {

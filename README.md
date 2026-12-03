@@ -99,7 +99,7 @@ Commands (Command Palette → "FSM"): *New State Machine*, *New Untitled State M
 
 ## Files
 
-A machine `Order` is `Order.fsm`, the model, and `Order.fsm.layout` beside it, the drawing. Both are JSON, and the diagram edits them together: moving an element changes only the layout file, and undo, save and revert cover both. Renaming or moving `Order.fsm` in VS Code (the Explorer, or a refactoring) takes `Order.fsm.layout` with it. The model file is meant to be read, reviewed and edited by hand:
+A machine `Order` is `Order.fsm`, the model, and `Order.fsm.layout` beside it, the drawing. Both are JSON, and the diagram edits them together: moving an element changes only the layout file, and undo, save and revert cover both. Renaming or moving `Order.fsm` in VS Code (the Explorer, or a refactoring) takes `Order.fsm.layout` with it. Saving a machine renamed in the diagram (its *Name*) renames its two files after it, and the machines using it as a submachine follow. The model file is meant to be read, reviewed and edited by hand:
 
 ```json
 {
