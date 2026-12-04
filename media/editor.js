@@ -2382,6 +2382,7 @@ ${scene(true)}
       return 'The sources of a join are in different orthogonal regions.';
     }
     if (source.type === 'exitPoint' && !V.has(source.parent)) return 'An exit point of the state machine has no outgoing transitions: the submachine state using it continues from its reference.';
+    if (target.type === 'entryPoint' && !V.has(target.parent)) return 'An entry point of the state machine has no incoming transitions: the submachine state using it enters through its reference.';
     if (source.type === 'entryPoint' && V.has(source.parent) && !isInside(target, source.parent)) return 'A transition leaving an entry point goes to a vertex inside its state.';
     // Back into the same state, as an external self-transition may (14.2.4.9): an exit point to its state or one of its
     // entry points, and the submachine state or one of its exit references to an entry reference.

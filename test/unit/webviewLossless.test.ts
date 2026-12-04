@@ -291,11 +291,11 @@ describe("webview: what the file can't hold is not offered", () => {
     await view.close();
   });
 
-  it("draws no transition from an entry point out of its state, from an exit point into it, or from the machine's exit point", async () => {
+  it("draws no transition from an entry point out of its state, from an exit point into it, from the machine's exit point, or into the machine's entry point", async () => {
     const view = await Webview.open(machine([
       { name: 'A', type: 'state' },
       { name: 'C', type: 'state', points: [{ name: 'in', type: 'entryPoint' }, { name: 'out', type: 'exitPoint' }], elements: [{ name: 'X', type: 'state' }] },
-    ], { initial: { target: 'A' }, points: [{ name: 'stop', type: 'exitPoint' }] }));
+    ], { initial: { target: 'A' }, points: [{ name: 'start', type: 'entryPoint' }, { name: 'stop', type: 'exitPoint' }] }));
     const handle = () => view.page.locator('[data-handle="connect"]').first().boundingBox().then((b) => ({ x: b!.x + b!.width / 2, y: b!.y + b!.height / 2 }));
     await view.select('C.in');
     await view.drag(await handle(), await view.screenOf('A'));
@@ -303,6 +303,11 @@ describe("webview: what the file can't hold is not offered", () => {
     await view.select('C.out');
     await view.drag(await handle(), await view.screenOf('X'));
     await noEdit(view, 0, 'exit point to inside its state');
+    await view.select('A');
+    // Fit: selecting A scrolls the machine's points out of view.
+    await view.page.keyboard.press('f');
+    await view.drag(await handle(), await view.screenOf('M.start'));
+    await noEdit(view, 0, "a state to the machine's entry point");
     await view.select('C.in');
     await view.drag(await handle(), await view.screenOf('X'));
     assert.ok(leaving(await view.nextEdit(0), 'C.in').some((t) => t.target === 'X'), 'entry point to inside its state');
