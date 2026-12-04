@@ -383,6 +383,31 @@ function both(): FsmModel {
   return b.model;
 }
 
+/** An exit point reached from two sources of one region (A2, A3) and one of another (B2). */
+function gather(): FsmModel {
+  const b = new ModelBuilder('Gather');
+  const s = b.state('S', 'r_root', { exit: 'exitS()' }, 2);
+  const out = b.vertex('exitPoint', s, { name: 'out' });
+  const a1 = b.state('A1', 'S_r0');
+  const a2 = b.state('A2', 'S_r0', { exit: 'leaveA2()' });
+  const a3 = b.state('A3', 'S_r0', { exit: 'leaveA3()' });
+  const b1 = b.state('B1', 'S_r1');
+  const b2 = b.state('B2', 'S_r1', { exit: 'leaveB2()' });
+  const done = b.state('Done');
+  b.init(s);
+  b.init(a1, 'S_r0');
+  b.init(b1, 'S_r1');
+  b.t(a1, a2, { triggers: ['a'] });
+  b.t(a1, a3, { triggers: ['c'] });
+  b.t(b1, b2, { triggers: ['b'] });
+  b.t(a2, out, { action: 'fromA2()' });
+  b.t(a3, out, { action: 'fromA3()' });
+  b.t(b2, out, { action: 'fromB()' });
+  b.t(out, done);
+  b.t(done, s, { triggers: ['back'] });
+  return b.model;
+}
+
 /** A state test in(S) in a guard. */
 function stateTests(): FsmModel {
   const b = new ModelBuilder('Tests');
@@ -933,7 +958,7 @@ const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath(), sharer()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), gather(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath(), sharer()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -1178,6 +1203,10 @@ describe('Boost.SML: semantics', () => {
     check('Nested', ['start', 'e dive', 'clear', 'stop', 'take => exitDeep,exitD,exitC', 'active => ', 'resume', 'take => enterC,enterD,enterDeep', 'active => C,D,Deep']),
   );
   it('an exit point reached from several orthogonal regions waits for all of them, as a join', check('Both', ['start', 'e a', 'active => S,A2,B1', 'e b', 'take => fromA,fromB,leaveA2,leaveB2,exitS', 'active => Done']));
+  it(
+    'an exit point reached from several sources of one region joins one of them with each other region',
+    check('Gather', ['start', 'e c', 'active => S,A3,B1', 'e b', 'take => fromA3,fromB,leaveA3,leaveB2,exitS', 'active => Done', 'e back', 'e a', 'e b', 'take => fromA2,fromB,leaveA2,leaveB2,exitS', 'active => Done']),
+  );
 
   it(
     "an exit reference's branches are taken after the submachine left, [else] when no guard holds",

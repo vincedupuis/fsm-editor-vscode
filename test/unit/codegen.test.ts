@@ -500,6 +500,25 @@ describe('semantics', () => {
     assert.deepEqual(m.activeStates, ['Done']);
   });
 
+  it('an exit point reached from several sources of one region joins one of them with each other region', async () => {
+    const { Gather } = await load({ 'Gather.fsm': gather() });
+    const rec = recorder();
+    const m = new Gather(rec.actions);
+    m.start();
+    m.dispatch('c');
+    assert.deepEqual(m.activeStates, ['S', 'A3', 'B1']);
+    m.dispatch('b');
+    // A3 and B2: the join of A3 with the other region's source.
+    assert.deepEqual(rec.take(), ['fromA3', 'fromB', 'leaveA3', 'leaveB2', 'exitS']);
+    assert.deepEqual(m.activeStates, ['Done']);
+    m.dispatch('back');
+    m.dispatch('a');
+    m.dispatch('b');
+    // A2 and B2.
+    assert.deepEqual(rec.take(), ['fromA2', 'fromB', 'leaveA2', 'leaveB2', 'exitS']);
+    assert.deepEqual(m.activeStates, ['Done']);
+  });
+
   it('a machine without an initial pseudostate is started through its entry points only', async () => {
     const b = new ModelBuilder('Points');
     const a = b.state('A');
@@ -1748,3 +1767,29 @@ describe('templates', () => {
     await assert.rejects(written('nothing'), /declares no files/);
   });
 });
+
+
+/** An exit point reached from two sources of one region (A2, A3) and one of another (B2). */
+function gather() {
+  const b = new ModelBuilder('Gather');
+  const s = b.state('S', 'r_root', { exit: 'exitS()' }, 2);
+  const out = b.vertex('exitPoint', 'S', { name: 'out' });
+  const a1 = b.state('A1', 'S_r0');
+  const a2 = b.state('A2', 'S_r0', { exit: 'leaveA2()' });
+  const a3 = b.state('A3', 'S_r0', { exit: 'leaveA3()' });
+  const b1 = b.state('B1', 'S_r1');
+  const b2 = b.state('B2', 'S_r1', { exit: 'leaveB2()' });
+  const done = b.state('Done');
+  b.init(s);
+  b.init(a1, 'S_r0');
+  b.init(b1, 'S_r1');
+  b.t(a1, a2, { triggers: ['a'] });
+  b.t(a1, a3, { triggers: ['c'] });
+  b.t(b1, b2, { triggers: ['b'] });
+  b.t(a2, out, { action: 'fromA2()' });
+  b.t(a3, out, { action: 'fromA3()' });
+  b.t(b2, out, { action: 'fromB()' });
+  b.t(out, done);
+  b.t(done, s, { triggers: ['back'] });
+  return b.model;
+}

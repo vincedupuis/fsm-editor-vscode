@@ -331,6 +331,10 @@ The choices `docs/UML-CONFORMANCE.md` describes under "Not defined by UML".
 - C++: fork, orthogonal regions and join
 - C++: an exit point reached from several orthogonal regions waits for all of them, as a join
 
+### Exit points reached from several sources of one region (14.2.3.7)
+- TypeScript: an exit point reached from several sources of one region joins one of them with each other region
+- C++: an exit point reached from several sources of one region joins one of them with each other region
+
 ### Protocol state machine interpretation (14.4.3.1)
 - TypeScript: protocol machines check preconditions, postconditions and invariants, and report an event no transition takes
 - C++: protocol machines check preconditions, postconditions and invariants, and report an event no transition takes
