@@ -27,7 +27,7 @@ Templates are data: they can't run code, and every filter is built in. Generatin
 
 Run **FSM: Generate Code…** from the diagram toolbar (**Code**), the Command Palette, or the context menu of a `.fsm` file in the Explorer. Then:
 
-1. Pick a template: a bundled one (`ts`, `sml`), any `*.jinja` file in the workspace, or **Browse…**.
+1. Pick a template: a bundled one (`ts`, `sml`), the last one used, or **Browse…** for any `*.jinja` file.
 2. Pick the output folder.
 
 The last template and output folder are remembered. Unsaved changes in open `.fsm` files are used, including those of the machines used by submachine states. It works the same in VS Code for the Web. The **FSM Code Generation** output channel lists the files written and the problems, as `file:line: severity: message`. Handlebars templates (`.hbs`), which earlier versions used, are refused: see [Coming from the Handlebars templates](https://github.com/vincedupuis/fsm-cli#coming-from-the-handlebars-templates) to convert one.

@@ -35,7 +35,7 @@ function asUri(u: vscode.Uri | string): vscode.Uri {
   return folder ? vscode.Uri.joinPath(folder, ...u.split(/[\\/]/)) : vscode.Uri.file(u);
 }
 
-/** Templates: the bundled ones, then the workspace's. */
+/** Templates: the bundled ones, the last one used (first), and Browse. The workspace isn't searched. */
 async function pickTemplate(context: vscode.ExtensionContext): Promise<vscode.Uri | undefined> {
   const bundledDir = vscode.Uri.joinPath(commonFolder(context), 'templates');
   const items: (vscode.QuickPickItem & { uri?: vscode.Uri })[] = [];
@@ -49,11 +49,16 @@ async function pickTemplate(context: vscode.ExtensionContext): Promise<vscode.Ur
   } catch {
     // no bundled templates
   }
-  const found = await vscode.workspace.findFiles('**/*.jinja', '**/node_modules/**', 50);
-  for (const uri of found.sort((a, b) => a.path.localeCompare(b.path))) {
-    items.push({ label: basename(uri.path, '.jinja'), description: vscode.workspace.asRelativePath(uri), uri });
-  }
   const last = context.workspaceState.get<string>(TEMPLATE_KEY);
+  if (last && !items.some((i) => i.uri?.toString() === last)) {
+    const uri = vscode.Uri.parse(last);
+    try {
+      await vscode.workspace.fs.stat(uri);
+      items.push({ label: basename(uri.path, '.jinja'), description: vscode.workspace.asRelativePath(uri), uri });
+    } catch {
+      // moved or deleted: Browse finds it
+    }
+  }
   items.sort((a, b) => Number(b.uri?.toString() === last) - Number(a.uri?.toString() === last));
   items.push({ label: '$(folder-opened) Browse…', description: 'another .jinja template' });
   const picked = await vscode.window.showQuickPick(items, { title: 'Generate Code: template', placeHolder: 'Template to generate the code with' });
