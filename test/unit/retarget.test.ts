@@ -26,6 +26,11 @@ describe('retargetSubmachines (a machine renamed after its name)', () => {
     assert.equal(retargetSubmachines(order, '/elsewhere/Order.fsm', '/w/Payment.fsm', '/w/Checkout.fsm'), order);
   });
 
+  it('matches Windows paths whose drive letters differ in case', () => {
+    const out = retargetSubmachines(order, '/c:/w/Order.fsm', '/C:/w/Payment.fsm', '/C:/w/Checkout.fsm');
+    assert.equal(out, order.replace('"submachine": "Payment.fsm"', '"submachine": "Checkout.fsm"'));
+  });
+
   it('reads escapes in the path, and changes no documentation that quotes one', () => {
     const text = '{"documentation": "\\"submachine\\": \\"Payment.fsm\\"", "submachine": "Pay\\u006dent.fsm"}';
     assert.equal(retargetSubmachines(text, '/w/Order.fsm', '/w/Payment.fsm', '/w/Checkout.fsm'), '{"documentation": "\\"submachine\\": \\"Payment.fsm\\"", "submachine": "Checkout.fsm"}');

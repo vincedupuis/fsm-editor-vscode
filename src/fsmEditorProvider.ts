@@ -4,7 +4,7 @@ import { ExtractError, extractSubmachine, namesInside, proposedName } from './ex
 import { DiffSession, MergeFiles, MergeSession, Pane, Texts } from './sessions';
 import { ConnectionPointInfo, FsmModel, MachineInfo, SubmachineInfo, defaultModel, hasDefaultEntry, machineConnectionPoints, normalizeModel } from './model';
 import { TraceView } from './trace/replay';
-import { basename, decodeText, dirname, encodeText, joinPath, relative, retargetSubmachines } from './util';
+import { basename, decodeText, dirname, encodeText, joinPath, lowerDrive, relative, retargetSubmachines } from './util';
 import { showError } from './errors';
 
 /**
@@ -536,7 +536,7 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
     }
     const skipped: string[] = [];
     for (const uri of vscode.workspace.workspaceFolders?.length ? await vscode.workspace.findFiles('**/*.fsm', '**/node_modules/**') : []) {
-      if (uri.scheme !== from.scheme || uri.authority !== from.authority || uri.path === to.path) continue;
+      if (uri.scheme !== from.scheme || uri.authority !== from.authority || lowerDrive(uri.path) === lowerDrive(to.path)) continue;
       const textDoc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
       const text = textDoc ? textDoc.getText() : await this.readText(uri);
       if (text === undefined) continue;

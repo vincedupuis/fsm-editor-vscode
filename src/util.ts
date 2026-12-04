@@ -89,10 +89,20 @@ export const encodeText = (text: string): Uint8Array => encoder.encode(text);
 export const decodeText = (bytes: Uint8Array): string => decoder.decode(bytes);
 
 /**
+ * An absolute `/`-separated path with a Windows drive letter in lower case (`/C:/w` → `/c:/w`): VS Code's URIs of one
+ * file may differ by its case (an open document's, the files search's).
+ */
+export function lowerDrive(p: string): string {
+  return p.replace(/^\/([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}:`);
+}
+
+/**
  * The text of the model file at `file` with its submachine paths that lead to `from` leading to `to` instead (all three
- * absolute `/`-separated paths), the rest of the text unchanged; `text` itself when none leads there.
+ * absolute `/`-separated paths, their drive letters in either case), the rest of the text unchanged; `text` itself when
+ * none leads there.
  */
 export function retargetSubmachines(text: string, file: string, from: string, to: string): string {
+  [file, from, to] = [file, from, to].map(lowerDrive);
   const dir = dirname(file);
   return text.replace(/("submachine"\s*:\s*)("(?:[^"\\]|\\.)*")/g, (all, key: string, value: string) => {
     let path: unknown;
