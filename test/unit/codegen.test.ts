@@ -195,9 +195,9 @@ describe('semantics', () => {
     assert.deepEqual(m.activeStates, ['Y']);
   });
 
-  // The validator rejects these models (validation.test.ts), before the code model, which refuses them too.
+  // The validator rejects these models (validation.test.ts): the code model only translates machines it accepts.
   for (const kind of ['junction', 'choice'] as const) {
-    it(`a cycle of ${kind}s is a code generation error at the ${kind} reached again`, async () => {
+    it(`a cycle of ${kind}s is a validation error, at its first ${kind}`, async () => {
       const b = new ModelBuilder('Cycle');
       const s = b.state('S');
       const x = b.state('X');
@@ -220,7 +220,7 @@ describe('semantics', () => {
     });
   }
 
-  it('a local transition to a point on its own state\'s border is a code generation error, not a crash', async () => {
+  it('a local transition to its own state\'s entry point is a validation error, not a crash', async () => {
     const b = new ModelBuilder('LocalToBorder');
     const c = b.state('C', 'r_root', {}, 1);
     const c1 = b.state('C1', 'C_r0');
@@ -233,7 +233,7 @@ describe('semantics', () => {
       assert.ok(e instanceof GenerateFailure);
       assert.deepEqual(
         e.issues.filter((i) => i.severity === 'error').map((i) => [i.id, i.message]),
-        [[idOf(b.model, t), 'Unknown region.']],
+        [[idOf(b.model, t), 'A local transition must go from a composite state to a vertex it contains.']],
       );
       return true;
     });
@@ -334,6 +334,55 @@ describe('semantics', () => {
     rec.take();
     m.dispatch('go');
     assert.deepEqual(rec.take(), ['exitS', 'e1', 'exitC2', 'e2', 'exitC1', 'e3', 'enterT']);
+  });
+
+  it('a local transition to its own exit point runs its effect before the state is exited, an external one after', async () => {
+    const b = new ModelBuilder('LeaveOwn');
+    const c = b.state('C', 'r_root', { entry: 'enterC()', exit: 'exitC()' }, 1);
+    const s = b.state('S', 'C_r0', { exit: 'exitS()' });
+    const d = b.state('D', 'r_root', { entry: 'enterD()' });
+    const x = b.vertex('exitPoint', c, { name: 'x' });
+    b.init(c);
+    b.init(s, 'C_r0');
+    b.t(c, x, { kind: 'local', triggers: ['l'], action: 'e1()' });
+    b.t(c, x, { triggers: ['x'], action: 'e1()' });
+    b.t(x, d, { action: 'e2()' });
+    b.t(d, c, { triggers: ['back'] });
+    const { LeaveOwn } = await load({ 'LeaveOwn.fsm': b.model });
+    const rec = recorder();
+    const m = new LeaveOwn(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('l');
+    assert.deepEqual(rec.take(), ['exitS', 'e1', 'exitC', 'e2', 'enterD']);
+    m.dispatch('back');
+    rec.take();
+    m.dispatch('x');
+    assert.deepEqual(rec.take(), ['exitS', 'exitC', 'e1', 'e2', 'enterD']);
+  });
+
+  it('a fork whose targets are outside its state exits that state before its transitions are taken', async () => {
+    const b = new ModelBuilder('ForkOut');
+    const c = b.state('C', 'r_root', { entry: 'enterC()', exit: 'exitC()' }, 1);
+    const s = b.state('S', 'C_r0', { exit: 'exitS()' });
+    const fork = b.vertex('fork', 'C_r0');
+    b.state('P', 'r_root', { entry: 'enterP()' }, 2);
+    const a = b.state('A', 'P_r0', { entry: 'enterA()' });
+    const z = b.state('B', 'P_r1', { entry: 'enterB()' });
+    b.init(c);
+    b.init(s, 'C_r0');
+    b.init(a, 'P_r0');
+    b.init(z, 'P_r1');
+    b.t(s, fork, { triggers: ['go'], action: 'e1()' });
+    b.t(fork, a, { action: 'toA()' });
+    b.t(fork, z, { action: 'toB()' });
+    const { ForkOut } = await load({ 'ForkOut.fsm': b.model });
+    const rec = recorder();
+    const m = new ForkOut(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['exitS', 'e1', 'exitC', 'toA', 'toB', 'enterP', 'enterA', 'enterB']);
   });
 
   it("an exit reference's branches are taken after the submachine left, [else] when no guard holds", async () => {

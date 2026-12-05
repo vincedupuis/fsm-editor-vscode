@@ -229,6 +229,41 @@ function hops(): FsmModel {
   return b.model;
 }
 
+/** C's own exit point, by a local transition (the effect before C is exited) and an external one (after). */
+function leaveOwn(): FsmModel {
+  const b = new ModelBuilder('LeaveOwn');
+  const c = b.state('C', 'r_root', { entry: 'enterC()', exit: 'exitC()' }, 1);
+  const s = b.state('S', 'C_r0', { exit: 'exitS()' });
+  const d = b.state('D', 'r_root', { entry: 'enterD()' });
+  const x = b.vertex('exitPoint', c, { name: 'x' });
+  b.init(c);
+  b.init(s, 'C_r0');
+  b.t(c, x, { kind: 'local', triggers: ['l'], action: 'e1()' });
+  b.t(c, x, { triggers: ['x'], action: 'e1()' });
+  b.t(x, d, { action: 'e2()' });
+  b.t(d, c, { triggers: ['back'] });
+  return b.model;
+}
+
+/** A fork inside C whose targets are in P's regions: C is exited before the fork's transitions are taken. */
+function forkOut(): FsmModel {
+  const b = new ModelBuilder('ForkOut');
+  const c = b.state('C', 'r_root', { entry: 'enterC()', exit: 'exitC()' }, 1);
+  const s = b.state('S', 'C_r0', { exit: 'exitS()' });
+  const fork = b.vertex('fork', 'C_r0');
+  b.state('P', 'r_root', { entry: 'enterP()' }, 2);
+  const a = b.state('A', 'P_r0', { entry: 'enterA()' });
+  const z = b.state('B', 'P_r1', { entry: 'enterB()' });
+  b.init(c);
+  b.init(s, 'C_r0');
+  b.init(a, 'P_r0');
+  b.init(z, 'P_r1');
+  b.t(s, fork, { triggers: ['go'], action: 'e1()' });
+  b.t(fork, a, { action: 'toA()' });
+  b.t(fork, z, { action: 'toB()' });
+  return b.model;
+}
+
 /** Composite completion through final states, initial effects, multiple triggers, two-level entry point routing, invariant. */
 function composite(): FsmModel {
   const b = new ModelBuilder('Composite');
@@ -958,7 +993,7 @@ const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), gather(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath(), sharer()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), leaveOwn(), forkOut(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), gather(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath(), sharer()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -1157,6 +1192,16 @@ describe('Boost.SML: semantics', () => {
   );
 
   it('effects between the exits of several levels', check('Hops', ['start', 'take => enterC1,enterC2', 'e go', 'take => exitS,e1,exitC2,e2,exitC1,e3,enterT', 'active => T']));
+
+  it(
+    "a local transition to its own exit point: the effect before the state is exited, an external one's after",
+    check('LeaveOwn', ['start', 'take => enterC', 'e l', 'take => exitS,e1,exitC,e2,enterD', 'active => D', 'e back', 'take => enterC', 'e x', 'take => exitS,exitC,e1,e2,enterD', 'active => D']),
+  );
+
+  it(
+    'a fork whose targets are outside its state exits that state before its transitions are taken',
+    check('ForkOut', ['start', 'take => enterC', 'e go', 'take => exitS,e1,exitC,toA,toB,enterP,enterA,enterB', 'active => P,A,B']),
+  );
 
   it(
     'completion of a composite state, initial effects, several triggers, invariant',
