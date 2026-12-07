@@ -271,7 +271,7 @@ with its tests.
 
 ## Where UML leaves the semantics undefined
 
-The choices `docs/UML-CONFORMANCE.md` describes under "Not defined by UML".
+The choices fsm-cli's `docs/UML-CONFORMANCE.md` describes under "Not defined by UML".
 
 ### Several true guards on a choice or junction (14.2.3.7)
 - TypeScript: several true guards on a choice: the first true branch in file order, else last

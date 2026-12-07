@@ -70,7 +70,7 @@ Text that breaks the rules is refused as you type, and the validator flags probl
 
 ![A guard 'volume > 3' refused with an explanation, and a warning that the state Standby can never be entered](images/validation.png)
 
-See **[docs/UML-CONFORMANCE.md](docs/UML-CONFORMANCE.md)** for what is supported, different and not supported of UML 2.5.1, and **[docs/REFERENCE.md](docs/REFERENCE.md)** for:
+See **[fsm-cli's UML-CONFORMANCE.md](https://github.com/vincedupuis/fsm-cli/blob/main/docs/UML-CONFORMANCE.md)** for what is supported, different and not supported of UML 2.5.1, and **[docs/REFERENCE.md](docs/REFERENCE.md)** for:
 - the text syntax;
 - how to use submachines and connection point references;
 - how the model and layout are stored, and how files of earlier versions (XMI) are converted;
@@ -158,6 +158,5 @@ Package with `npm run package`, which produces a `.vsix` file.
 - `scripts/build-common.mjs`: builds them from `../fsm-editor-common` and `../fsm-cli`
 - `test/unit/`: unit and code generation tests run by `npm run test:unit`
 - `test/web/`: browser smoke test run by `npm run test:web`
-- `docs/UML-CONFORMANCE.md`: what is supported, different and not supported of UML
 - `docs/REFERENCE.md`: text syntax, submachines, file format, validation rules, colors and exports
 - `docs/CODEGEN.md`: code generation, templates and the code model

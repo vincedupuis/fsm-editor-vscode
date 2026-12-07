@@ -1363,7 +1363,7 @@ describe('Boost.SML: semantics', () => {
   );
 });
 
-// UML-CONFORMANCE.md, "Not defined by UML": what the generated code does where UML leaves it open.
+// fsm-cli's docs/UML-CONFORMANCE.md, "Not defined by UML": what the generated code does where UML leaves it open.
 describe('Boost.SML: semantics UML leaves undefined', () => {
   it(
     'an event one region defers and another takes is consumed: not kept for the deferring region',
