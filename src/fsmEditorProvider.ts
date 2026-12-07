@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { Issue, LoadError, Problem, checkText, convertGroup, derivedIds, hasConflictMarkers, isOldFormat, load, readMachine, splitConflicts, submachineSummaries, validate, writeMachine } from './common';
+import { Issue, LoadError, Problem, checkText, convertGroup, derivedIds, hasConflictMarkers, isOldFormat, load, readMachine, renderSvg, splitConflicts, submachineSummaries, validate, writeMachine } from './common';
+import { FONT_FILES, fontStyle, withFont } from './exportFont';
 import { ExtractError, extractSubmachine, namesInside, proposedName } from './extract';
 import { DiffSession, MergeFiles, MergeSession, Pane, Texts } from './sessions';
 import { ConnectionPointInfo, FsmModel, MachineInfo, SubmachineInfo, defaultModel, hasDefaultEntry, machineConnectionPoints, normalizeModel } from './model';
@@ -180,9 +181,11 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
 
   private active: ActiveEditor | undefined;
   private readonly diagnostics = vscode.languages.createDiagnosticCollection('fsm');
-  /** Exports asked of a webview, by request id: the result, or the error the webview reported. */
-  private readonly pendingExports = new Map<number, (result: { data?: string; error?: string }) => void>();
+  /** PNG images asked of a webview, by request id: the image (base64), or the error the webview reported. */
+  private readonly pendingImages = new Map<number, (result: { png?: string; error?: string }) => void>();
   private nextRequest = 1;
+  /** The style rules of Export as PNG's font, read once. */
+  private fontStyle: Promise<string> | undefined;
   /** Re-sync callbacks of every open editor, run when any .fsm file changes (submachines may be affected). */
   private readonly resyncs = new Set<() => void>();
   /** Every open diagram, to show or hide the side panels in all of them. */
@@ -858,11 +861,10 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
           await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default');
         }
         break;
-      case 'svg':
       case 'png': {
-        const resolve = this.pendingExports.get(msg.requestId);
-        this.pendingExports.delete(msg.requestId);
-        resolve?.({ data: msg.type === 'svg' ? msg.svg : msg.png, error: msg.error });
+        const resolve = this.pendingImages.get(msg.requestId);
+        this.pendingImages.delete(msg.requestId);
+        resolve?.({ png: msg.png, error: msg.error });
         break;
       }
       case 'openSubmachine':
@@ -1207,28 +1209,44 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
     return { ...h, instances: h.instances.map((i) => ({ ...i, active: map(i.active), taken: map(i.taken), via: map(i.via), current: map(i.current) })) };
   }
 
-  /** Asks the active diagram to render itself as a standalone SVG. */
-  requestSvg(editor: ActiveEditor): Promise<string> {
-    return this.requestExport(editor, 'requestSvg');
+  /** The active diagram as `fsm export` draws it (fsm-cli's SVG), unsaved changes included. */
+  exportSvg(editor: ActiveEditor): string {
+    return renderSvg(this.exportedModel(editor));
   }
 
-  /** Asks the active diagram to render itself as a PNG image, base64-encoded. */
-  requestPng(editor: ActiveEditor): Promise<string> {
-    return this.requestExport(editor, 'requestPng');
-  }
-
-  private requestExport(editor: ActiveEditor, type: 'requestSvg' | 'requestPng'): Promise<string> {
+  /**
+   * The same drawing as a PNG image (twice its size), base64-encoded: drawn by the webview, the text in fsm-cli's
+   * font (the characters it lacks in the computer's).
+   */
+  async exportPng(editor: ActiveEditor): Promise<string> {
+    const svg = withFont(this.exportSvg(editor), await this.exportFont());
     const requestId = this.nextRequest++;
     return new Promise((resolve, reject) => {
-      this.pendingExports.set(requestId, ({ data, error }) => {
-        if (typeof data === 'string') resolve(data);
+      this.pendingImages.set(requestId, ({ png, error }) => {
+        if (typeof png === 'string') resolve(png);
         else reject(new Error(error || 'The diagram sent no image.'));
       });
-      void editor.panel.webview.postMessage({ type, requestId });
+      void editor.panel.webview.postMessage({ type: 'requestPng', requestId, svg });
       setTimeout(() => {
-        if (this.pendingExports.delete(requestId)) reject(new Error('The diagram did not respond.'));
+        if (this.pendingImages.delete(requestId)) reject(new Error('The diagram did not respond.'));
       }, 10000);
     });
+  }
+
+  private exportFont(): Promise<string> {
+    this.fontStyle ??= Promise.all(
+      FONT_FILES.map(({ file }) => vscode.workspace.fs.readFile(vscode.Uri.joinPath(this.context.extensionUri, 'common', 'fonts', file))),
+    ).then(fontStyle, (e) => {
+      this.fontStyle = undefined;
+      throw e;
+    });
+    return this.fontStyle;
+  }
+
+  private exportedModel(editor: ActiveEditor): FsmModel {
+    const json = editor.document.state.json;
+    if (json === undefined) throw new Error('the file cannot be read.');
+    return normalizeModel(JSON.parse(json));
   }
 
   /**

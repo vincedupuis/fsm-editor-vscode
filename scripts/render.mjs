@@ -1,5 +1,5 @@
-// Draws machines as the webview's PNG export: bundles test/unit/render.ts (it uses the unit tests' webview, in
-// headless Chromium) with esbuild, then runs it. Usage: npm run render -- <machine.fsm>…
+// Draws machines as Export as PNG does: bundles test/unit/render.ts (fsm-cli's SVG, drawn by the unit tests' webview
+// in headless Chromium) with esbuild, then runs it. Usage: npm run render -- <machine.fsm>…
 import * as esbuild from 'esbuild';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';

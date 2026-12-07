@@ -319,6 +319,9 @@ export const isModelChange = (c: Change) => c.modelChange;
 /** A change's properties as lines: `guard: a() → b()`. */
 export const describeChange = (c: Change, layout: boolean): string[] => (layout ? c.described : c.modelDescribed);
 
+/** A model drawn as `fsm export` draws its files once written: fsm-cli's SVG document. */
+export const renderSvg = (model: FsmModel): string => call<{ svg: string }>('render', { model }).svg;
+
 /** The id of each element of a model by the key that matches it across versions. */
 export const keysOf = (model: FsmModel): Map<string, string> => new Map(Object.entries(call<Record<string, string>>('keys', { model })));
 

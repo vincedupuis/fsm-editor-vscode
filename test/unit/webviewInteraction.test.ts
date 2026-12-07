@@ -3,9 +3,13 @@
  * properties panel and the clipboard, which webview.test.ts's editing tests don't cover.
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { readMachine } from '../../src/common';
+import { readMachine, renderSvg } from '../../src/common';
+import { FONT_FILES, fontStyle, withFont } from '../../src/exportFont';
 import { FsmModel, Vertex } from '../../src/model';
+import { root } from './harness';
 import { Webview, closeBrowser, example } from './webview';
 
 after(closeBrowser);
@@ -659,19 +663,33 @@ describe('webview: clipboard', () => {
 });
 
 describe('webview: export', () => {
-  it('exports a PNG at twice the size of the SVG', async () => {
+  const font = fontStyle(FONT_FILES.map(({ file }) => readFileSync(join(root, 'common/fonts', file))));
+
+  it("draws fsm-cli's SVG as a PNG at twice its size", async () => {
     for (const name of ['MediaPlayer', 'Order']) {
       const view = await Webview.open(example(name));
-      const svg = await view.svg();
-      const png = Buffer.from(await view.png(), 'base64');
+      const svg = renderSvg(example(name));
+      const png = Buffer.from(await view.png(withFont(svg, font)), 'base64');
       // The PNG signature, then the IHDR chunk: width and height, big-endian.
       assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
       const [w, h] = [png.readUInt32BE(16), png.readUInt32BE(20)];
-      const sw = Number(/<svg [^>]*width="([\d.]+)"/.exec(svg)![1]);
-      const sh = Number(/<svg [^>]*height="([\d.]+)"/.exec(svg)![1]);
+      const [sw, sh] = [/<svg [^>]*width="([\d.]+)"/, /<svg [^>]*height="([\d.]+)"/].map((r) => Number(r.exec(svg)![1]));
       assert.deepEqual([w, h], [Math.round(sw * 2), Math.round(sh * 2)], `${name}: ${sw}×${sh} → ${w}×${h}`);
       await view.close();
     }
+  });
+
+  it("draws every text in fsm-cli's font", async () => {
+    const view = await Webview.open(example('MediaPlayer'));
+    const text = (family: string) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="40"><style>text{font-family:${family};font-size:12px}</style>` +
+      `<text x="4" y="16">«Idle» é</text><text x="4" y="34" font-weight="600" font-style="italic">Bold</text></svg>`;
+    const [serif, mono] = [await view.png(text('serif')), await view.png(text('monospace'))];
+    const [serifFont, monoFont] = [await view.png(withFont(text('serif'), font)), await view.png(withFont(text('monospace'), font))];
+    assert.equal(serifFont, monoFont, 'the same font, whatever the drawing names');
+    assert.notEqual(serifFont, serif, 'not the browser’s serif font: the font was loaded');
+    assert.notEqual(monoFont, mono, 'nor its monospace font');
+    await view.close();
   });
 });
 

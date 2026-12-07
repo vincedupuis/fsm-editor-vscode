@@ -252,6 +252,33 @@
   const isGenerated = (n) => typeof n === 'string' && n.endsWith('*');
   /** A name as the diagram shows it: nothing for a generated one. */
   const shown = (n) => (isGenerated(n) ? '' : n || '');
+
+  /** A character twice as wide as a Latin letter: Chinese, Japanese and Korean characters, their punctuation, full-width forms. */
+  const isWide = (c) =>
+    (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0x303e) || (c >= 0x3041 && c <= 0x33ff) || (c >= 0x3400 && c <= 0x4dbf) ||
+    (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xa000 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) ||
+    (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6);
+
+  /** A character of no width of its own: a combining accent, a Hebrew or Arabic vowel point, a Devanagari or Thai vowel or tone mark, a zero-width space or joiner, a direction mark, a variation selector. */
+  const isMark = (c) =>
+    (c >= 0x0300 && c <= 0x036f) || (c >= 0x0483 && c <= 0x0489) || (c >= 0x0591 && c <= 0x05bd) ||
+    c === 0x05bf || (c >= 0x05c1 && c <= 0x05c2) || (c >= 0x05c4 && c <= 0x05c5) || c === 0x05c7 ||
+    (c >= 0x0610 && c <= 0x061a) || (c >= 0x064b && c <= 0x065f) || c === 0x0670 ||
+    (c >= 0x06d6 && c <= 0x06dc) || (c >= 0x06df && c <= 0x06e4) || (c >= 0x06e7 && c <= 0x06e8) ||
+    (c >= 0x06ea && c <= 0x06ed) || (c >= 0x0900 && c <= 0x0902) || c === 0x093a || c === 0x093c ||
+    (c >= 0x0941 && c <= 0x0948) || c === 0x094d || (c >= 0x0951 && c <= 0x0957) ||
+    (c >= 0x0962 && c <= 0x0963) || c === 0x0e31 || (c >= 0x0e34 && c <= 0x0e3a) ||
+    (c >= 0x0e47 && c <= 0x0e4e) || (c >= 0x200b && c <= 0x200f) || (c >= 0xfe00 && c <= 0xfe0f);
+
+  /** Estimated width of a text, fsm-cli's (`estimate_width`): 6.6 px a UTF-16 unit, two for a wide character, none for a mark. */
+  function estimateWidth(text) {
+    let units = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      units += isWide(c) ? 2 : isMark(c) ? 0 : 1;
+    }
+    return units * 6.6;
+  }
   const NAMED = new Set(['state', 'choice', 'junction', 'fork', 'join', 'final', 'terminate', 'comment']);
   /** The names in use in the machine, but those of `except` (an element or region). */
   function usedNames(except) {
@@ -1400,9 +1427,10 @@
       };
       click(100);
     } else if (msg.type === 'requestSvg') {
+      // The tests' check of the canvas's geometry against fsm-cli's drawings: Export as SVG is fsm-cli's.
       vscode.postMessage({ type: 'svg', requestId: msg.requestId, svg: exportSvg() });
     } else if (msg.type === 'requestPng') {
-      exportPng().then(
+      drawPng(msg.svg).then(
         (png) => vscode.postMessage({ type: 'png', requestId: msg.requestId, png }),
         (err) => vscode.postMessage({ type: 'png', requestId: msg.requestId, error: String((err && err.message) || err) }),
       );
@@ -1470,7 +1498,7 @@ text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f1f1
       const lines = transitionLabelLines(t);
       if (lines.length) {
         const lp = labelPos(t, pts);
-        const w = Math.max(...lines.map((l) => l.length)) * 6.6;
+        const w = Math.max(...lines.map(estimateWidth));
         const x0 = lp.anchor === 'end' ? lp.x - w : lp.anchor === 'start' ? lp.x : lp.x - w / 2;
         const y0 = lp.y - (lp.up ? (lines.length - 1) * LABEL_LINE_HEIGHT : 0);
         addP(x0, y0 - 12);
@@ -1498,9 +1526,12 @@ ${scene(true)}
   /** Largest side of a canvas the browser draws reliably. */
   const PNG_MAX_SIDE = 16384;
 
-  /** The SVG export drawn at twice its size (less for a very large diagram), as a base64-encoded PNG. */
-  function exportPng() {
-    const svgText = exportSvg();
+  /**
+   * An SVG document (Export as PNG's: fsm-cli's drawing, with its font) drawn at twice its size (less for a very large
+   * diagram), as a base64-encoded PNG: the browser draws its text, with the computer's fonts for the characters the
+   * document's font lacks.
+   */
+  function drawPng(svgText) {
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {

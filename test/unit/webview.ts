@@ -54,7 +54,7 @@ export async function closeBrowser(): Promise<void> {
 
 export interface OpenOptions {
   readonly?: boolean;
-  /** Text measured as Visual Studio's and JetBrains' Core estimate it (6.6 px a character), not with the font:
+  /** Text measured with fsm-cli's estimate, as Visual Studio's and JetBrains' Core do, not with the font:
    * the drawing doesn't depend on the machine's fonts, and can be compared with theirs. */
   estimateText?: boolean;
   width?: number;
@@ -109,7 +109,29 @@ export class Webview {
         getState: () => state, setState: (s) => { state = s; } }; };`,
     });
     if (opts.estimateText) {
-      await page.addScriptTag({ content: `CanvasRenderingContext2D.prototype.measureText = function (t) { return { width: String(t).length * 6.6 }; };` });
+      // fsm-cli's estimate_width (as media/editor.js's estimateWidth): 6.6 px a UTF-16 unit, two for a wide character,
+      // none for a mark.
+      await page.addScriptTag({
+        content: `CanvasRenderingContext2D.prototype.measureText = function (t) {
+          const wide = (c) => (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0x303e) || (c >= 0x3041 && c <= 0x33ff) || (c >= 0x3400 && c <= 0x4dbf) ||
+            (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xa000 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) ||
+            (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6);
+          const mark = (c) => (c >= 0x0300 && c <= 0x036f) || (c >= 0x0483 && c <= 0x0489) || (c >= 0x0591 && c <= 0x05bd) ||
+            c === 0x05bf || (c >= 0x05c1 && c <= 0x05c2) || (c >= 0x05c4 && c <= 0x05c5) || c === 0x05c7 ||
+            (c >= 0x0610 && c <= 0x061a) || (c >= 0x064b && c <= 0x065f) || c === 0x0670 ||
+            (c >= 0x06d6 && c <= 0x06dc) || (c >= 0x06df && c <= 0x06e4) || (c >= 0x06e7 && c <= 0x06e8) ||
+            (c >= 0x06ea && c <= 0x06ed) || (c >= 0x0900 && c <= 0x0902) || c === 0x093a || c === 0x093c ||
+            (c >= 0x0941 && c <= 0x0948) || c === 0x094d || (c >= 0x0951 && c <= 0x0957) ||
+            (c >= 0x0962 && c <= 0x0963) || c === 0x0e31 || (c >= 0x0e34 && c <= 0x0e3a) ||
+            (c >= 0x0e47 && c <= 0x0e4e) || (c >= 0x200b && c <= 0x200f) || (c >= 0xfe00 && c <= 0xfe0f);
+          let units = 0;
+          for (let i = 0; i < String(t).length; i++) {
+            const c = String(t).charCodeAt(i);
+            units += wide(c) ? 2 : mark(c) ? 0 : 1;
+          }
+          return { width: units * 6.6 };
+        };`,
+      });
     }
     await page.addScriptTag({ path: join(root, 'media/editor.js') });
     await page.waitForSelector('#world g.vertex', { timeout: 10000 }).catch(() => undefined);
@@ -211,7 +233,7 @@ export class Webview {
     return this.edits[this.edits.length - 1];
   }
 
-  /** The SVG export, as Export as SVG asks the webview for it. */
+  /** The webview's SVG export of its canvas (Export as SVG draws fsm-cli's), for the geometry's check. */
   async svg(): Promise<string> {
     const requestId = ++this.exports;
     await this.send({ type: 'requestSvg', requestId });
@@ -219,10 +241,10 @@ export class Webview {
     return this.posted.find((m) => m.type === 'svg' && m.requestId === requestId).svg;
   }
 
-  /** The PNG export (base64), as Export as PNG asks the webview for it. */
-  async png(): Promise<string> {
+  /** An SVG document drawn as a PNG (base64), as Export as PNG asks the webview for it. */
+  async png(svg: string): Promise<string> {
     const requestId = ++this.exports;
-    await this.send({ type: 'requestPng', requestId });
+    await this.send({ type: 'requestPng', requestId, svg });
     await this.until('the PNG export', () => this.posted.some((m) => m.type === 'png' && m.requestId === requestId));
     const m = this.posted.find((x) => x.type === 'png' && x.requestId === requestId);
     if (m.error) throw new Error(m.error);

@@ -173,7 +173,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<FsmEdi
       const editor = provider.activeEditor;
       if (!editor) return noEditor();
       try {
-        const svg = await provider.requestSvg(editor);
+        const svg = provider.exportSvg(editor);
         await saveExport(editor.document.uri, '.svg', { SVG: ['svg'] }, svg, args?.target);
       } catch (e) {
         void showError(`SVG export failed: ${e instanceof Error ? e.message : e}`);
@@ -184,7 +184,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<FsmEdi
       const editor = provider.activeEditor;
       if (!editor) return noEditor();
       try {
-        const png = await provider.requestPng(editor);
+        const png = await provider.exportPng(editor);
         await saveExport(editor.document.uri, '.png', { PNG: ['png'] }, decodeBase64(png), args?.target);
       } catch (e) {
         void showError(`PNG export failed: ${e instanceof Error ? e.message : e}`);

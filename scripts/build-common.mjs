@@ -1,8 +1,8 @@
 // Builds fsm-editor-common (../fsm-editor-common, Rust) as WebAssembly and copies it into the extension, with
 // fsm-cli's templates (../fsm-cli), the JSON Schemas the text view checks files against and the interface's cases:
 // common/common.wasm, common/templates/*.jinja, common/schemas/*.schema.json (fsm-cli's fsm.schema.json for .fsm
-// files, fsm-editor-common's fsm-layout.schema.json and api.schema.json) and common/api-cases (the unit tests replay
-// them; not packaged). The workflows download them from fsm-editor-common's GitHub release instead
+// files, fsm-editor-common's fsm-layout.schema.json and api.schema.json), common/api-cases (the unit tests replay
+// them; not packaged) and common/fonts (fsm-cli's PNG font, its .ttf files and OFL.txt: Export as PNG's). The workflows download them from fsm-editor-common's GitHub release instead
 // (FSM_COMMON_VERSION in .github/workflows/release.yml).
 //
 // Usage: npm run build:common
@@ -49,4 +49,8 @@ for (const dir of [join(cli, 'schemas'), join(common, 'schemas')]) {
   for (const f of readdirSync(dir).filter((f) => f.endsWith('.json'))) copyFileSync(join(dir, f), join(out, 'schemas', f));
 }
 cpSync(join(common, 'api-cases'), join(out, 'api-cases'), { recursive: true });
+mkdirSync(join(out, 'fonts'));
+for (const f of readdirSync(join(cli, 'fonts')).filter((f) => f.endsWith('.ttf') || f === 'OFL.txt')) {
+  copyFileSync(join(cli, 'fonts', f), join(out, 'fonts', f));
+}
 console.log(`Done: ${out}`);

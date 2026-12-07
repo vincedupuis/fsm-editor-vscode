@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { atOnce, call, compareModels, keysOf, load, readMachine, submachineSummaries, validate, writeMachine } from '../../src/common';
+import { atOnce, call, compareModels, keysOf, load, readMachine, renderSvg, submachineSummaries, validate, writeMachine } from '../../src/common';
 import { root } from './harness';
 
 /** Numbers as written by either side (2000 and 2000.0 alike), objects without order. */
@@ -42,6 +42,15 @@ describe('fsm-editor-common', () => {
       assert.equal(w.layoutText, layout, name);
       assert.equal(w.model, read.model, `${name}: unchanged, not sent back`);
       assert.ok(read.lines.size > 0, name);
+    }
+  });
+
+  it('draws a machine as fsm export does', () => {
+    for (const name of ['MediaPlayer', 'Order']) {
+      const file = join(root, 'test/unit/fixtures/geometry', name);
+      const read = readMachine(readFileSync(`${file}.fsm`, 'utf8'), readFileSync(`${file}.fsm.layout`, 'utf8'));
+      if ('problems' in read) throw new Error(JSON.stringify(read.problems));
+      assert.equal(renderSvg(read.model), readFileSync(`${file}.svg`, 'utf8'), name);
     }
   });
 

@@ -2,11 +2,10 @@
  * The diagram editor's webview (media/editor.js) in headless Chromium, with a host answering as the extension does
  * (webview.ts).
  *
- * Geometry: `fixtures/geometry` holds machines (the examples, fsm-editor-common's converted edge cases, machines it
- * placed) and their SVG export, the reference for the three editions: Visual Studio's and JetBrains' Core tests
- * export the same machines and compare them with copies of these files. Text is measured with their estimate, and
- * the webview's `data-*` attributes are left out. After a geometry change here: `FSM_UPDATE_SVG=1 npm run
- * test:unit`, check the SVGs, copy the folder to the other editions and port the change until their tests pass.
+ * Geometry: `fixtures/geometry` is a copy of fsm-cli's `tests/drawings`, machines and the SVG `fsm export` draws for
+ * them, the reference for the three editions: the webview's export must be the same (text measured with the estimate,
+ * the webview's `data-*` attributes left out), and Visual Studio's and JetBrains' Core tests compare theirs with
+ * copies of these files. A geometry change goes into fsm-cli first; copy its drawings here and port the change.
  */
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -41,7 +40,6 @@ describe('webview', () => {
   it('draws the geometry fixtures as their reference SVGs', async () => {
     const names = readdirSync(GEOMETRY).filter((f) => f.endsWith('.fsm')).map((f) => f.slice(0, -4));
     assert.ok(names.length >= 20);
-    const update = !!process.env.FSM_UPDATE_SVG;
     const failed: string[] = [];
     for (const name of names) {
       const read = readMachine(readFileSync(join(GEOMETRY, `${name}.fsm`), 'utf8'), readFileSync(join(GEOMETRY, `${name}.fsm.layout`), 'utf8'));
@@ -49,11 +47,9 @@ describe('webview', () => {
       const view = await Webview.open(read.model, { estimateText: true });
       const svg = plain(await view.svg());
       await view.close();
-      const file = join(GEOMETRY, `${name}.svg`);
-      if (update) writeFileSync(file, svg);
-      else if (svg !== readFileSync(file, 'utf8').replace(/\r\n/g, '\n')) failed.push(name);
+      if (svg !== readFileSync(join(GEOMETRY, `${name}.svg`), 'utf8').replace(/\r\n/g, '\n')) failed.push(name);
     }
-    assert.deepEqual(failed, [], 'drawn differently from their reference SVG (FSM_UPDATE_SVG=1 writes them)');
+    assert.deepEqual(failed, [], "drawn differently from fsm-cli's SVG");
   });
 
   it('copies the clipboard JSON of the clipboard fixtures', async () => {
