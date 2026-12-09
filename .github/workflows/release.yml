@@ -48,7 +48,7 @@ jobs:
           v=$FSM_COMMON_VERSION
           gh release download "v$v" -R vincedupuis/fsm-editor-common -p "fsm-editor-common-$v.wasm" -p "fsm-editor-common-*-$v.tar.gz" -D common
           mv "common/fsm-editor-common-$v.wasm" common/common.wasm
-          for part in templates schemas api-cases fonts; do
+          for part in templates schemas api-cases fonts docs; do
             tar xzf "common/fsm-editor-common-$part-$v.tar.gz" -C common
             rm "common/fsm-editor-common-$part-$v.tar.gz"
           done

@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { FsmModel } from '../../src/model';
 import { Case, build, generateSml, play, toolchain } from './cpp';
 import { ModelBuilder, root } from './harness';
-import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, loopback, mixed, ordered, picker, restart, shared, sharer, underneath, waits } from './semanticsMachines';
+import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, localSelf, loopback, mixed, nestedLeave, ordered, ownBorder, picker, restart, shared, sharer, underneath, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -397,7 +397,7 @@ function entryMachine(): FsmModel {
   return b.model;
 }
 
-/** An exit point reached from two orthogonal regions, as a join. */
+/** An exit point reached from two orthogonal regions: the first region to reach it leaves the state. */
 function both(): FsmModel {
   const b = new ModelBuilder('Both');
   const s = b.state('S', 'r_root', { exit: 'exitS()' }, 2);
@@ -415,31 +415,6 @@ function both(): FsmModel {
   b.t(a2, out, { action: 'fromA()' });
   b.t(b2, out, { action: 'fromB()' });
   b.t(out, done);
-  return b.model;
-}
-
-/** An exit point reached from two sources of one region (A2, A3) and one of another (B2). */
-function gather(): FsmModel {
-  const b = new ModelBuilder('Gather');
-  const s = b.state('S', 'r_root', { exit: 'exitS()' }, 2);
-  const out = b.vertex('exitPoint', s, { name: 'out' });
-  const a1 = b.state('A1', 'S_r0');
-  const a2 = b.state('A2', 'S_r0', { exit: 'leaveA2()' });
-  const a3 = b.state('A3', 'S_r0', { exit: 'leaveA3()' });
-  const b1 = b.state('B1', 'S_r1');
-  const b2 = b.state('B2', 'S_r1', { exit: 'leaveB2()' });
-  const done = b.state('Done');
-  b.init(s);
-  b.init(a1, 'S_r0');
-  b.init(b1, 'S_r1');
-  b.t(a1, a2, { triggers: ['a'] });
-  b.t(a1, a3, { triggers: ['c'] });
-  b.t(b1, b2, { triggers: ['b'] });
-  b.t(a2, out, { action: 'fromA2()' });
-  b.t(a3, out, { action: 'fromA3()' });
-  b.t(b2, out, { action: 'fromB()' });
-  b.t(out, done);
-  b.t(done, s, { triggers: ['back'] });
   return b.model;
 }
 
@@ -993,7 +968,7 @@ const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), leaveOwn(), forkOut(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), gather(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath(), sharer()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), leaveOwn(), forkOut(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath(), sharer(), nestedLeave(), localSelf(1), ownBorder()].map((m) => [`${m.name}.fsm`, m]),
     ),
   },
 };
@@ -1247,10 +1222,9 @@ describe('Boost.SML: semantics', () => {
     'stop leaves every state; resume re-enters them',
     check('Nested', ['start', 'e dive', 'clear', 'stop', 'take => exitDeep,exitD,exitC', 'active => ', 'resume', 'take => enterC,enterD,enterDeep', 'active => C,D,Deep']),
   );
-  it('an exit point reached from several orthogonal regions waits for all of them, as a join', check('Both', ['start', 'e a', 'active => S,A2,B1', 'e b', 'take => fromA,fromB,leaveA2,leaveB2,exitS', 'active => Done']));
   it(
-    'an exit point reached from several sources of one region joins one of them with each other region',
-    check('Gather', ['start', 'e c', 'active => S,A3,B1', 'e b', 'take => fromA3,fromB,leaveA3,leaveB2,exitS', 'active => Done', 'e back', 'e a', 'e b', 'take => fromA2,fromB,leaveA2,leaveB2,exitS', 'active => Done']),
+    'an exit point reached from several orthogonal regions: the first region to reach it leaves the state',
+    check('Both', ['start', 'e a', 'take => leaveA2,fromA,exitS', 'active => Done']),
   );
 
   it(
@@ -1386,8 +1360,24 @@ describe('Boost.SML: semantics UML leaves undefined', () => {
     check('Mixed', ['start', 'take => S.doIt', 'e go', 'take => S.act']),
   );
   it(
-    'one event in orthogonal regions: of two transitions leaving a same state, the first in region order fires',
-    check('Clash', ['set ok 1', 'start', 'clear', 'e e', 'take => ok,xA,xC,xP,again,eP', 'active => P,A,C', 'e f', 'take => ok,xA,self', 'active => P,A,C']),
+    'one event in orthogonal regions: the one staying inside fires first, then the one leaving the state',
+    check('Clash', ['set ok 1', 'start', 'clear', 'e e', 'take => ok,xC,stay,xA,xP,again,eP', 'active => P,A,C', 'e f', 'take => ok,xA,self,xA,xC,xP,leave', 'active => Out']),
+  );
+  it(
+    'one event in orthogonal regions: of two transitions leaving states one inside the other, the inner one fires first',
+    check('NestedLeave', ['start', 'clear', 'e e', 'take => xA,xB,xP1,a,eOut1,xX,xP2,x,eOut2', 'active => Out2']),
+  );
+  it(
+    "a state's local transition to itself enters its regions again by default, without its own exit and entry",
+    check('LocalSelf1', ['start', 'e next', 'clear', 'e reset', 'take => x0b,r,e0a', 'active => C,S0a']),
+  );
+  it(
+    "an entry point's transition to its own state's border enters its regions by default, after the effect",
+    check('OwnBorder', ['start', 'clear', 'e on', 'take => xOff,eC,start,eA', 'active => C,A']),
+  );
+  it(
+    "an entry point's transition to its state's exit point leaves the state at once: entry, effect, exit",
+    check('OwnBorder', ['start', 'clear', 'e skip', 'take => xOff,eC,pass,xC,eOff', 'active => Off']),
   );
   it(
     'one event in orthogonal regions: a transition leaving its own composite state fires in region order too',
@@ -1633,12 +1623,15 @@ describe('Boost.SML: warnings and errors', () => {
     b.t('Y', b.vertex('final', 'P_r1'), { triggers: ['f'] });
     b.t(p, x, { kind: 'local' });
     b.t(p, b.state('Out'), { guard: 'ok()' });
+    // A local transition of a state with several regions to itself leaves them all.
+    b.t(p, p, { triggers: ['reset'], kind: 'local' });
     await assert.rejects(generateSml({ 'Bad.fsm': b.model }), (e: Error & { issues?: { message: string }[] }) => {
       assert.deepEqual(
         e.issues?.filter((i) => (i as { severity?: string }).severity === "error").map((i) => i.message),
         [
           "Event 'offer': its method offer() clashes with a method of the generated class Bad; rename the event",
           "'go' is called both as a behavior and as a condition: in C++ it would be two methods go() returning void and bool; rename one of them",
+          "Transition 'P -> P (reset)': Boost.SML has no local transitions, and this one would leave several regions of P together, or is a completion transition along with one that leaves P",
           "Transition 'P -> X': Boost.SML has no local transitions, and this one would leave several regions of P together, or is a completion transition along with one that leaves P",
         ],
       );

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadModel } from '../../src/common';
 import { FakeClock, GenerateFailure, ModelBuilder, codeModel, generate, idOf, load, recorder, root, run } from './harness';
-import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, loopback, mixed, ordered, picker, restart, shared, sharer, underneath, waits } from './semanticsMachines';
+import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, localSelf, loopback, mixed, nestedLeave, ordered, ownBorder, picker, restart, shared, sharer, underneath, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -520,13 +520,13 @@ describe('semantics', () => {
     assert.deepEqual(m.activeStates, ['O', 'A', 'Busy']);
   });
 
-  it('an exit point reached from several orthogonal regions waits for all of them, as a join', async () => {
+  it('an exit point reached from several orthogonal regions: the first region to reach it leaves the state', async () => {
     const b = new ModelBuilder('Both');
     const s = b.state('S', 'r_root', { exit: 'exitS()' }, 2);
     const out = b.vertex('exitPoint', 'S', { name: 'out' });
     const a1 = b.state('A1', 'S_r0');
     const a2 = b.state('A2', 'S_r0', { exit: 'leaveA2()' });
-    const b1 = b.state('B1', 'S_r1');
+    const b1 = b.state('B1', 'S_r1', { exit: 'leaveB1()' });
     const b2 = b.state('B2', 'S_r1', { exit: 'leaveB2()' });
     const done = b.state('Done');
     b.init(s);
@@ -535,36 +535,22 @@ describe('semantics', () => {
     b.t(a1, a2, { triggers: ['a'] });
     b.t(b1, b2, { triggers: ['b'] });
     b.t(a2, out, { action: 'fromA()' });
-    b.t(b2, out, { action: 'fromB()' });
+    b.t(b2, out, { triggers: ['go'], guard: 'ok()', action: 'fromB()' });
     b.t(out, done);
+    b.t(done, s, { triggers: ['back'] });
     const { Both } = await load({ 'Both.fsm': b.model });
-    const rec = recorder();
+    const rec = recorder({ ok: true });
     const m = new Both(rec.actions);
     m.start();
     m.dispatch('a');
-    assert.deepEqual(m.activeStates, ['S', 'A2', 'B1']);
-    m.dispatch('b');
-    // The actions of the transitions entering the point, then the state is exited.
-    assert.deepEqual(rec.take(), ['fromA', 'fromB', 'leaveA2', 'leaveB2', 'exitS']);
-    assert.deepEqual(m.activeStates, ['Done']);
-  });
-
-  it('an exit point reached from several sources of one region joins one of them with each other region', async () => {
-    const { Gather } = await load({ 'Gather.fsm': gather() });
-    const rec = recorder();
-    const m = new Gather(rec.actions);
-    m.start();
-    m.dispatch('c');
-    assert.deepEqual(m.activeStates, ['S', 'A3', 'B1']);
-    m.dispatch('b');
-    // A3 and B2: the join of A3 with the other region's source.
-    assert.deepEqual(rec.take(), ['fromA3', 'fromB', 'leaveA3', 'leaveB2', 'exitS']);
+    // A2 completes at once and leaves S through out: the other region is left with it.
+    assert.deepEqual(rec.take(), ['leaveA2', 'fromA', 'leaveB1', 'exitS']);
     assert.deepEqual(m.activeStates, ['Done']);
     m.dispatch('back');
-    m.dispatch('a');
     m.dispatch('b');
-    // A2 and B2.
-    assert.deepEqual(rec.take(), ['fromA2', 'fromB', 'leaveA2', 'leaveB2', 'exitS']);
+    rec.take();
+    m.dispatch('go');
+    assert.deepEqual(rec.take(), ['ok', 'leaveB2', 'fromB', 'exitS']);
     assert.deepEqual(m.activeStates, ['Done']);
   });
 
@@ -1221,18 +1207,63 @@ describe('semantics UML leaves undefined', () => {
     assert.deepEqual(rec.take(), ['S.act']);
   });
 
-  it('one event in orthogonal regions: of two transitions leaving a same state, the first in region order fires', async () => {
+  it('one event in orthogonal regions: the one staying inside fires first, then the one leaving the state', async () => {
     const { Clash } = await load({ 'Clash.fsm': clash() });
     const rec = recorder({ ok: true });
     const m = new Clash(rec.actions);
     m.start();
     rec.take();
     m.dispatch('e');
-    assert.deepEqual(rec.take(), ['ok', 'xA', 'xC', 'xP', 'again', 'eP']);
+    assert.deepEqual(rec.take(), ['ok', 'xC', 'stay', 'xA', 'xP', 'again', 'eP']);
     assert.deepEqual(m.activeStates, ['P', 'A', 'C']);
     m.dispatch('f');
-    assert.deepEqual(rec.take(), ['ok', 'xA', 'self']);
-    assert.deepEqual(m.activeStates, ['P', 'A', 'C']);
+    assert.deepEqual(rec.take(), ['ok', 'xA', 'self', 'xA', 'xC', 'xP', 'leave']);
+    assert.deepEqual(m.activeStates, ['Out']);
+  });
+
+  it('one event in orthogonal regions: of two transitions leaving states one inside the other, the inner one fires first', async () => {
+    const { NestedLeave } = await load({ 'NestedLeave.fsm': nestedLeave() });
+    const rec = recorder();
+    const m = new NestedLeave(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('e');
+    assert.deepEqual(rec.take(), ['xA', 'xB', 'xP1', 'a', 'eOut1', 'xX', 'xP2', 'x', 'eOut2']);
+    assert.deepEqual(m.activeStates, ['Out2']);
+  });
+
+  it("a state's local transition to itself enters its regions again by default, without its own exit and entry", async () => {
+    const { LocalSelf2 } = await load({ 'LocalSelf2.fsm': localSelf(2) });
+    const rec = recorder();
+    const m = new LocalSelf2(rec.actions);
+    m.start();
+    m.dispatch('next');
+    rec.take();
+    m.dispatch('reset');
+    assert.deepEqual(rec.take(), ['x0b', 'x1b', 'r', 'e0a', 'e1a']);
+    assert.deepEqual(m.activeStates, ['C', 'S0a', 'S1a']);
+  });
+
+  it("an entry point's transition to its own state's border enters its regions by default, after the effect", async () => {
+    const { OwnBorder } = await load({ 'OwnBorder.fsm': ownBorder() });
+    const rec = recorder();
+    const m = new OwnBorder(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('on');
+    assert.deepEqual(rec.take(), ['xOff', 'eC', 'start', 'eA']);
+    assert.deepEqual(m.activeStates, ['C', 'A']);
+  });
+
+  it("an entry point's transition to its state's exit point leaves the state at once: entry, effect, exit", async () => {
+    const { OwnBorder } = await load({ 'OwnBorder.fsm': ownBorder() });
+    const rec = recorder();
+    const m = new OwnBorder(rec.actions);
+    m.start();
+    rec.take();
+    m.dispatch('skip');
+    assert.deepEqual(rec.take(), ['xOff', 'eC', 'pass', 'xC', 'eOff']);
+    assert.deepEqual(m.activeStates, ['Off']);
   });
 
   it('one event in orthogonal regions: a transition leaving its own composite state fires in region order too', async () => {
@@ -1816,29 +1847,3 @@ describe('templates', () => {
     await assert.rejects(written('nothing'), /declares no files/);
   });
 });
-
-
-/** An exit point reached from two sources of one region (A2, A3) and one of another (B2). */
-function gather() {
-  const b = new ModelBuilder('Gather');
-  const s = b.state('S', 'r_root', { exit: 'exitS()' }, 2);
-  const out = b.vertex('exitPoint', 'S', { name: 'out' });
-  const a1 = b.state('A1', 'S_r0');
-  const a2 = b.state('A2', 'S_r0', { exit: 'leaveA2()' });
-  const a3 = b.state('A3', 'S_r0', { exit: 'leaveA3()' });
-  const b1 = b.state('B1', 'S_r1');
-  const b2 = b.state('B2', 'S_r1', { exit: 'leaveB2()' });
-  const done = b.state('Done');
-  b.init(s);
-  b.init(a1, 'S_r0');
-  b.init(b1, 'S_r1');
-  b.t(a1, a2, { triggers: ['a'] });
-  b.t(a1, a3, { triggers: ['c'] });
-  b.t(b1, b2, { triggers: ['b'] });
-  b.t(a2, out, { action: 'fromA2()' });
-  b.t(a3, out, { action: 'fromA3()' });
-  b.t(b2, out, { action: 'fromB()' });
-  b.t(out, done);
-  b.t(done, s, { triggers: ['back'] });
-  return b.model;
-}

@@ -154,6 +154,14 @@ export const CASES: { name: string; machine: string; steps: Step[] }[] = [
       { op: 'color', id: 'Stopped#1', color: '#e5484d' },
     ],
   },
+  {
+    // A composite state's local transition to itself, drawn inside it along its border, and a bend point on it.
+    name: 'inside', machine: 'inside', steps: [
+      { op: 'connect', source: 'C', target: 'C' },
+      { op: 'kind', transition: 'C#4', kind: 'local' },
+      { op: 'waypoint', transition: 'C#4', x: 233, y: 236 },
+    ],
+  },
 ];
 
 /** Where a vertex is grabbed: its center, or the middle of a composite state's title bar. */

@@ -219,10 +219,6 @@ with its tests.
 - TypeScript: an exit point or exit reference can lead back into its own state
 - C++: an exit point or exit reference can lead back into its own state
 
-### An exit point reached from several orthogonal regions acts as a join (14.2.3.7)
-- TypeScript: an exit point reached from several orthogonal regions waits for all of them, as a join
-- C++: an exit point reached from several orthogonal regions waits for all of them, as a join
-
 ### Terminate stops the machine, aborting the do activities (14.2.3.7)
 - TypeScript: terminate stops the machine
 - TypeScript: terminate: the source is left; the do activities of the states still active are aborted, without their exits
@@ -269,9 +265,30 @@ with its tests.
 - TypeScript: protocol machines: an event that no transition names, only deferred, is allowed in every state
 - C++: protocol machines: an event that no transition names, only deferred, is allowed in every state
 
+## Where fsm differs from UML
+
+The run-time rules `docs/UML-CONFORMANCE.md` (fsm-cli's) describes under "Differences".
+
+### Exit points reached from several orthogonal regions (14.2.3.7)
+- TypeScript: an exit point reached from several orthogonal regions: the first region to reach it leaves the state
+- C++: an exit point reached from several orthogonal regions: the first region to reach it leaves the state
+
+### Transitions of orthogonal regions leaving their state (14.2.3.9.3, 14.2.3.9.5)
+- TypeScript: one event in orthogonal regions: the one staying inside fires first, then the one leaving the state
+- TypeScript: one event in orthogonal regions: of two transitions leaving states one inside the other, the inner one fires first
+- TypeScript: one event in orthogonal regions: the transitions fire in region order; of two leaving the state, the first
+- C++: one event in orthogonal regions: the one staying inside fires first, then the one leaving the state
+- C++: one event in orthogonal regions: of two transitions leaving states one inside the other, the inner one fires first
+- C++: one event in orthogonal regions: of two transitions leaving the state, the first fires
+
 ## Where UML leaves the semantics undefined
 
-The choices fsm-cli's `docs/UML-CONFORMANCE.md` describes under "Not defined by UML".
+The choices `docs/UML-CONFORMANCE.md` (fsm-cli's) describes under "Not defined by UML": each of its points is a rule here
+(`test/unit/umlSemantics.test.ts` checks it).
+
+### Default entry without an initial pseudostate (14.2.3.2, 14.2.3.4.5)
+- TypeScript: not applicable: an error of the validator, which the generated code never meets
+- C++: not applicable: an error of the validator, which the generated code never meets
 
 ### Several true guards on a choice or junction (14.2.3.7)
 - TypeScript: several true guards on a choice: the first true branch in file order, else last
@@ -279,7 +296,7 @@ The choices fsm-cli's `docs/UML-CONFORMANCE.md` describes under "Not defined by 
 - C++: several true guards on a choice: the first true branch in file order, else last
 - C++: several true guards on a junction: the first true branch in file order, else last
 
-### A local transition of a state with several regions (14.2.3.8.2)
+### Local transitions of a state with several regions (14.2.3.8.2)
 - TypeScript: a local transition from a state with several regions restarts only the target region
 - TypeScript: a substate's transition keeps a local transition of its enclosing state from firing, even in another region
 - TypeScript: a transition leaving a state with several regions and a local transition of it, on one event: the first enabled fires
@@ -292,12 +309,8 @@ The choices fsm-cli's `docs/UML-CONFORMANCE.md` describes under "Not defined by 
 - C++: conflicting transitions of a state: the first enabled one in file order fires
 
 ### One event in several orthogonal regions (14.2.3.9.1)
-- TypeScript: one event in orthogonal regions: the transitions fire in region order; of two leaving the state, the first
-- TypeScript: one event in orthogonal regions: of two transitions leaving a same state, the first in region order fires
 - TypeScript: one event in orthogonal regions: a transition leaving its own composite state fires in region order too
 - TypeScript: one event in orthogonal regions: a submachine's guards are evaluated first, its transitions fire at its state's place
-- C++: one event in orthogonal regions: of two transitions leaving the state, the first fires
-- C++: one event in orthogonal regions: of two transitions leaving a same state, the first in region order fires
 - C++: one event in orthogonal regions: a transition leaving its own composite state fires in region order too
 - C++: one event in orthogonal regions: a submachine's guards are evaluated first, its transitions fire at its state's place
 
@@ -315,11 +328,27 @@ The choices fsm-cli's `docs/UML-CONFORMANCE.md` describes under "Not defined by 
 - TypeScript: a state deferring an event has priority over an enclosing state's transition
 - C++: a state deferring an event has priority over an enclosing state's transition
 
+### Deferred events and orthogonal regions (14.2.3.4.4, 14.5.9.6)
+- TypeScript: an event one region defers and another takes is consumed: not kept for the deferring region
+- C++: an event one region defers and another takes is consumed: not kept for the deferring region
+
+### Internal transitions and transitions of substates (14.2.3.9.3, 14.2.3.9.4)
+- TypeScript: an internal transition of a state and a transition of its substate on the same event: only the substate's fires
+- C++: an internal transition of a state and a transition of its substate on the same event: only the substate's fires
+
 ### Entering and leaving orthogonal regions (14.2.3.4.5, 14.2.3.4.6)
 - TypeScript: orthogonal regions are entered, and left, in region order
 - TypeScript: an entry point with several transitions works as a fork
 - C++: orthogonal regions are entered, and left, in region order
 - C++: an entry point with several transitions works as a fork
+
+### Local transitions to their own state's border (14.2.3.8.1, 14.2.4.9)
+- TypeScript: a state's local transition to itself enters its regions again by default, without its own exit and entry
+- TypeScript: an entry point's transition to its own state's border enters its regions by default, after the effect
+- TypeScript: an entry point's transition to its state's exit point leaves the state at once: entry, effect, exit
+- C++: a state's local transition to itself enters its regions again by default, without its own exit and entry
+- C++: an entry point's transition to its own state's border enters its regions by default, after the effect
+- C++: an entry point's transition to its state's exit point leaves the state at once: entry, effect, exit
 
 ### Fork branches (14.2.3.8.4)
 - TypeScript: fork: the branches' effects in file order, then the targets in region order
@@ -327,17 +356,19 @@ The choices fsm-cli's `docs/UML-CONFORMANCE.md` describes under "Not defined by 
 
 ### Joins (14.2.3.7, 14.2.3.8.4)
 - TypeScript: fork, orthogonal regions and join
-- TypeScript: an exit point reached from several orthogonal regions waits for all of them, as a join
 - C++: fork, orthogonal regions and join
-- C++: an exit point reached from several orthogonal regions waits for all of them, as a join
 
-### Exit points reached from several sources of one region (14.2.3.7)
-- TypeScript: an exit point reached from several sources of one region joins one of them with each other region
-- C++: an exit point reached from several sources of one region joins one of them with each other region
+### A state machine run by itself (14.2.3.5)
+- TypeScript: a machine run by itself starts at an entry point, and on reaching an exit point stops and reports it
+- C++: a machine run by itself starts at an entry point, and on reaching an exit point stops and reports it
 
 ### Protocol state machine interpretation (14.4.3.1)
 - TypeScript: protocol machines check preconditions, postconditions and invariants, and report an event no transition takes
 - C++: protocol machines check preconditions, postconditions and invariants, and report an event no transition takes
+
+### Submachines of the other kind (14.4.3.1)
+- TypeScript: a protocol machine with a behavioral submachine runs the submachine's behaviors
+- C++: a protocol machine with a behavioral submachine runs the submachine's behaviors
 
 ### Unexpected events in a protocol state machine (14.4.3.2.1)
 - TypeScript: protocol machines check preconditions, postconditions and invariants, and report an event no transition takes

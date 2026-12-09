@@ -1,6 +1,8 @@
 /**
  * The UML semantics list (test/uml-semantics.md) against the code generation tests: every rule names, for each
- * template, tests of codegen.test.ts (TypeScript) and sml.test.ts (C++) that exist, or says why it has none.
+ * template, tests of codegen.test.ts (TypeScript) and sml.test.ts (C++) that exist, or says why it has none; and
+ * against docs/UML-CONFORMANCE.md (fsm-cli's): every point of its "Not defined by UML" is a rule of the list's "Where
+ * UML leaves the semantics undefined".
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -54,4 +56,27 @@ it('every rule of test/uml-semantics.md names existing tests for both templates'
   close();
   assert.ok(lines.some((l) => /^###\s/.test(l)), 'test/uml-semantics.md has rules');
   assert.deepEqual(problems, []);
+});
+
+/** The `###` headings of a markdown file's `##` section `section`. */
+function headings(file: string, section: string): string[] {
+  const out: string[] = [];
+  let inside = false;
+  for (const line of readFileSync(join(root, file), 'utf8').split(/\r?\n/)) {
+    if (/^##\s/.test(line)) inside = line.replace(/^##\s+/, '').trim() === section;
+    const heading = /^###\s+(.+?)\s*$/.exec(line);
+    if (inside && heading) out.push(heading[1]);
+  }
+  return out;
+}
+
+it('every point of UML-CONFORMANCE.md\'s "Not defined by UML" is a rule of test/uml-semantics.md', () => {
+  const points = headings('docs/UML-CONFORMANCE.md', 'Not defined by UML');
+  const rules = headings('test/uml-semantics.md', 'Where UML leaves the semantics undefined');
+  assert.ok(points.length > 0, 'docs/UML-CONFORMANCE.md has points not defined by UML');
+  assert.deepEqual(
+    points.filter((p) => !rules.includes(p)),
+    [],
+    'missing from test/uml-semantics.md, "Where UML leaves the semantics undefined"',
+  );
 });

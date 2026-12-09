@@ -68,9 +68,9 @@ Submachine states reuse another state machine file. They're entered and left thr
 
 Text that breaks the rules is refused as you type, and the validator flags problems on the diagram and in VS Code's Problems panel:
 
-![A guard 'volume > 3' refused with an explanation, and a warning that the state Standby can never be entered](images/validation.png)
+![A guard 'volume > 3' refused with an explanation, and an error that the state Standby can never be entered](images/validation.png)
 
-See **[fsm-cli's UML-CONFORMANCE.md](https://github.com/vincedupuis/fsm-cli/blob/main/docs/UML-CONFORMANCE.md)** for what is supported, different and not supported of UML 2.5.1, and **[docs/REFERENCE.md](docs/REFERENCE.md)** for:
+See **[docs/UML-CONFORMANCE.md](docs/UML-CONFORMANCE.md)** for what is supported, different and not supported of UML 2.5.1, and **[docs/REFERENCE.md](docs/REFERENCE.md)** for:
 - the text syntax;
 - how to use submachines and connection point references;
 - how the model and layout are stored, and how files of earlier versions (XMI) are converted;
@@ -154,9 +154,8 @@ Package with `npm run package`, which produces a `.vsix` file.
 - `media/editor.js`, `media/editor.css`: the diagram editor webview (no dependencies)
 - `src/util.ts`: path and text helpers that work in both the desktop and web extension hosts
 - `src/codegenCommand.ts`: the *Generate Code…* command
-- `common/`: fsm-editor-common's module (`common.wasm`), the bundled templates (`templates/*.jinja`), the files' JSON Schemas (`schemas/`) and the module's interface cases (`api-cases/`), from `npm run build:common` (not in the repository)
+- `common/`: fsm-editor-common's module (`common.wasm`), the bundled templates (`templates/*.jinja`), the files' JSON Schemas (`schemas/`), the module's interface cases (`api-cases/`) and fsm-cli's UML conformance (`docs/`, which `docs/` copies), from `npm run build:common` (not in the repository)
 - `scripts/build-common.mjs`: builds them from `../fsm-editor-common` and `../fsm-cli`
 - `test/unit/`: unit and code generation tests run by `npm run test:unit`
 - `test/web/`: browser smoke test run by `npm run test:web`
-- `docs/REFERENCE.md`: text syntax, submachines, file format, validation rules, colors and exports
-- `docs/CODEGEN.md`: code generation, templates and the code model
+- `docs/`: the reference (`REFERENCE.md`), code generation (`CODEGEN.md`), and a copy of fsm-cli's UML conformance (`UML-CONFORMANCE.md`, `conformance/`)

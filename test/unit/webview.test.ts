@@ -123,6 +123,41 @@ describe('webview', () => {
       await view.close();
     });
 
+    /** The machine of `fixtures/geometry/<name>.fsm`, with its layout. */
+    const fixture = (name: string) => {
+      const dir = join(root, 'test/unit/fixtures/geometry');
+      const r = readMachine(readFileSync(join(dir, `${name}.fsm`), 'utf8'), readFileSync(join(dir, `${name}.fsm.layout`), 'utf8'));
+      if ('problems' in r) throw new Error(JSON.stringify(r.problems));
+      return r.model;
+    };
+    /** Draws a transition with the transition tool, from the center of `source` to the center of `target`: a target
+     * the rules refuse isn't one, and the drop draws nothing. */
+    const connect = async (view: Webview, source: string, target: string) => {
+      await view.page.locator('[data-tool="transition"]').click();
+      await view.drag(await view.screenOf(source), await view.screenOf(target));
+      await view.page.waitForTimeout(100);
+    };
+
+    it("refuses a transition into a state's exit point from outside the state", async () => {
+      const view = await Webview.open(fixture('inside'));
+      // The exit point isn't a target there: the drop draws nothing.
+      await connect(view, 'Done', 'C.out');
+      assert.equal(view.edits.length, 0);
+      // From inside the state, it is.
+      await connect(view, 'A', 'C.out');
+      const m = await view.nextEdit(0);
+      assert.ok(m.transitions.some((t) => t.source === 'A' && t.target === 'C.out'));
+      await view.close();
+    });
+
+    it("refuses another transition from an entry point leading to its state's exit point", async () => {
+      const view = await Webview.open(fixture('inside'));
+      // in2 leads to C's exit point out: it has no other transition.
+      await connect(view, 'C.in2', 'A');
+      assert.equal(view.edits.length, 0);
+      await view.close();
+    });
+
     it('moves a state by dragging it, on the grid', async () => {
       const view = await Webview.open(small());
       const before = named(view.model, 'A')!;

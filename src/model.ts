@@ -226,6 +226,7 @@ export function normalizeModel(m: FsmModel): FsmModel {
   }
   normalizeGroups(m);
   const types = new Map(m.vertices.map((v) => [v.id, v.type]));
+  const composite = new Set(m.vertices.filter((v) => v.regions && v.regions.length > 0).map((v) => v.id));
   for (const t of m.transitions) {
     t.triggers = t.triggers ?? [];
     t.guard = t.guard ?? '';
@@ -233,8 +234,10 @@ export function normalizeModel(m: FsmModel): FsmModel {
     t.kind = t.kind ?? 'external';
     // A state's self-transition is a loop whose bend points are its three corners, or only its
     // far corner: other numbers of free bend points, from older versions, go back to the default loop.
+    // A composite state's local one is drawn inside it, along its border, with any bend points.
     const n = t.points?.length ?? 0;
-    if (t.source === t.target && t.kind !== 'internal' && types.get(t.source) === 'state' && (n === 2 || n > 3)) {
+    const inside = t.kind === 'local' && composite.has(t.source);
+    if (t.source === t.target && t.kind !== 'internal' && !inside && types.get(t.source) === 'state' && (n === 2 || n > 3)) {
       delete t.points;
       delete t.labelOffset;
     }

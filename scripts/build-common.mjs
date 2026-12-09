@@ -2,7 +2,9 @@
 // fsm-cli's templates (../fsm-cli), the JSON Schemas the text view checks files against and the interface's cases:
 // common/common.wasm, common/templates/*.jinja, common/schemas/*.schema.json (fsm-cli's fsm.schema.json for .fsm
 // files, fsm-editor-common's fsm-layout.schema.json and api.schema.json), common/api-cases (the unit tests replay
-// them; not packaged) and common/fonts (fsm-cli's PNG font, its .ttf files and OFL.txt: Export as PNG's). The workflows download them from fsm-editor-common's GitHub release instead
+// them; not packaged), common/fonts (fsm-cli's PNG font, its .ttf files and OFL.txt: Export as PNG's) and common/docs
+// (fsm-cli's UML-CONFORMANCE.md and conformance/, which docs/ keeps a copy of: the unit tests compare them; not
+// packaged). The workflows download them from fsm-editor-common's GitHub release instead
 // (FSM_COMMON_VERSION in .github/workflows/release.yml).
 //
 // Usage: npm run build:common
@@ -53,4 +55,7 @@ mkdirSync(join(out, 'fonts'));
 for (const f of readdirSync(join(cli, 'fonts')).filter((f) => f.endsWith('.ttf') || f === 'OFL.txt')) {
   copyFileSync(join(cli, 'fonts', f), join(out, 'fonts', f));
 }
+mkdirSync(join(out, 'docs'));
+copyFileSync(join(cli, 'docs/UML-CONFORMANCE.md'), join(out, 'docs/UML-CONFORMANCE.md'));
+cpSync(join(cli, 'docs/conformance'), join(out, 'docs/conformance'), { recursive: true });
 console.log(`Done: ${out}`);

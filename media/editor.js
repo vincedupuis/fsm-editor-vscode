@@ -611,11 +611,57 @@
     return { x: c.x + dx * t, y: c.y + dy * t };
   }
 
-  /** An external or local self-transition of a state: a loop with three right angles over one of its corners. */
+  /**
+   * An external or local self-transition of a state: a loop with three right angles over one of its corners, but a
+   * composite state's local one, drawn inside it (insideRoute).
+   */
   function isLoop(t) {
     if (t.source !== t.target || t.kind === 'internal') return false;
     const s = V.get(t.source);
-    return !!s && s.type === 'state';
+    return !!s && s.type === 'state' && !(t.kind === 'local' && (s.regions || []).length > 0);
+  }
+
+  /**
+   * A transition drawn inside a state along its border, as UML's figure of local transitions draws them (14.2.4.9):
+   * a composite state's local transition to itself, from one of its entry points to the state itself, or a local one
+   * from the state to one of its exit points; null for other transitions. Its bend points are its corners; without
+   * any, it goes in from the border (or the point), along it, and back out: along the bottom edge for the state to
+   * itself, towards the middle of the point's edge for a point.
+   */
+  function insideRoute(t, s, g) {
+    const local = t.kind === 'local';
+    const selfLocal = s === g && local && s.type === 'state' && (s.regions || []).length > 0;
+    const fromPoint = s.type === 'entryPoint' && isCP(s) && s.parent === g.id;
+    const toPoint = local && g.type === 'exitPoint' && isCP(g) && g.parent === s.id;
+    if (!selfLocal && !fromPoint && !toPoint) return null;
+    const st = fromPoint ? g : s;
+    const pts = (t.points || []).map((p) => ({ x: p.x, y: p.y }));
+    if (pts.length) {
+      const start = fromPoint ? clip(s, pts[0]) : borderPoint(st, pts[0]);
+      const end = toPoint ? clip(g, pts[pts.length - 1]) : borderPoint(st, pts[pts.length - 1]);
+      return [start, ...pts, end];
+    }
+    const depth = Math.min(24, st.h / 3, st.w / 3);
+    const p = fromPoint ? s : toPoint ? g : null;
+    if (!p) {
+      const y = st.y + st.h;
+      const a = st.x + st.w * 0.3;
+      const b = st.x + st.w * 0.55;
+      return [{ x: a, y }, { x: a, y: y - depth }, { x: b, y: y - depth }, { x: b, y }];
+    }
+    // The point's edge, the way into the state from it, and the way along it, towards the edge's middle.
+    const on = borderPoint(st, center(p));
+    const vertical = on.x === st.x || on.x === st.x + st.w;
+    const nx = vertical ? (on.x === st.x ? 1 : -1) : 0;
+    const ny = vertical ? 0 : on.y === st.y ? 1 : -1;
+    const middle = center(st);
+    const length = Math.min(48, (vertical ? st.h : st.w) / 3);
+    const ux = vertical ? 0 : middle.x >= on.x ? length : -length;
+    const uy = vertical ? (middle.y >= on.y ? length : -length) : 0;
+    const inner = { x: on.x + nx * depth, y: on.y + ny * depth };
+    const along = { x: inner.x + ux, y: inner.y + uy };
+    const back = { x: on.x + ux, y: on.y + uy };
+    return fromPoint ? [clip(p, inner), inner, along, back] : [back, along, inner, clip(p, inner)];
   }
 
   /** Smallest distance between a state and the far corner of its self-transition loop, and between its ends and that corner of the state. */
@@ -717,6 +763,8 @@
       return [clip(s, pts[0] || end), ...pts, end];
     }
     if (!s || !g) return null;
+    const inside = insideRoute(t, s, g);
+    if (inside) return inside;
     if (isLoop(t)) return loopRoute(t, s);
     const pts = (t.points || []).map((p) => ({ x: p.x, y: p.y }));
     if (s === g && !pts.length) {
@@ -2245,7 +2293,8 @@ ${scene(true)}
     // The machine's own entry point: everything is inside the machine.
     if (s && s.type === 'entryPoint' && !V.has(s.parent)) return !!g;
     const container = s && (s.type === 'entryPoint' ? s.parent : s.id);
-    return !!s && ((s.type === 'state' && (s.regions || []).length > 0) || s.type === 'entryPoint') && !!g && isInside(g, container);
+    // To the state itself, its border, as UML's figure of local transitions draws it (14.2.4.9).
+    return !!s && ((s.type === 'state' && (s.regions || []).length > 0) || s.type === 'entryPoint') && !!g && (isInside(g, container) || g.id === container);
   }
   const ELSE_ONLY = '[else] is only allowed on the branches of a choice, junction, exit point or exit reference.';
   /** A comment's anchor to the state machine itself (which has no id of its own). */
@@ -2414,7 +2463,15 @@ ${scene(true)}
     }
     if (source.type === 'exitPoint' && !V.has(source.parent)) return 'An exit point of the state machine has no outgoing transitions: the submachine state using it continues from its reference.';
     if (target.type === 'entryPoint' && !V.has(target.parent)) return 'An entry point of the state machine has no incoming transitions: the submachine state using it enters through its reference.';
-    if (source.type === 'entryPoint' && V.has(source.parent) && !isInside(target, source.parent)) return 'A transition leaving an entry point goes to a vertex inside its state.';
+    if (source.type === 'entryPoint' && V.has(source.parent) && !isInside(target, source.parent) && target.id !== source.parent) return 'A transition leaving an entry point goes to a vertex inside its state, or to the state itself.';
+    // Its state is left through it: from inside, or from the state itself.
+    if (target.type === 'exitPoint' && V.has(target.parent) && source.id !== target.parent && !isInside(source, target.parent)) return 'A transition entering an exit point comes from inside its state, or from the state itself.';
+    if (source.type === 'entryPoint' && V.has(source.parent)) {
+      // To one of its state's exit points, the state is left at once: that is the entry point's only transition.
+      const ownExit = (v) => !!v && v.type === 'exitPoint' && v.parent === source.parent;
+      const outs = others(model.transitions.filter((t) => t.source === source.id));
+      if (outs.length && (ownExit(target) || outs.some((t) => ownExit(V.get(t.target))))) return "An entry point leading to an exit point of its state has no other transition.";
+    }
     // Back into the same state, as an external self-transition may (14.2.4.9): an exit point to its state or one of its
     // entry points, and the submachine state or one of its exit references to an entry reference.
     if (source.type === 'exitPoint' && V.has(source.parent) && isInside(target, source.parent) && !(target.type === 'entryPoint' && target.parent === source.parent)) return 'A transition leaving an exit point goes to a vertex outside its state, to the state itself or to one of its entry points.';

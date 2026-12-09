@@ -192,9 +192,9 @@ export function mixed(): FsmModel {
 }
 
 /**
- * One event in two regions of P, the two transitions leaving a same state: on e, A leaves P and re-enters it while C
- * stays in its region; on f, A stays in its region while C leaves P. Only the first in region order fires (without
- * a guard on one of them, that is a validation error).
+ * One event in two regions of P, one transition leaving P and the other staying in its region: on e, A leaves P and
+ * re-enters it while C stays in its region; on f, A stays in its region (A to A) while C leaves P. The one staying
+ * fires first, then the one leaving P, whatever their region order.
  */
 export function clash(): FsmModel {
   const b = new ModelBuilder('Clash');
@@ -282,5 +282,66 @@ export function sharer(): FsmModel {
   b.t(p, out, { triggers: ['e'], guard: 'g()', action: 'leave()' });
   b.t(p, b2, { triggers: ['e'], kind: 'local', action: 'loc()' });
   b.t(out, p, { triggers: ['back'] });
+  return b.model;
+}
+
+/**
+ * One event in two regions of P2: X's transition leaves P2; in the other region, A's leaves only P1, a state inside
+ * P2. The one leaving less fires first.
+ */
+export function nestedLeave(): FsmModel {
+  const b = new ModelBuilder('NestedLeave');
+  const p2 = b.state('P2', 'r_root', { exit: 'xP2()' }, 2);
+  const x = b.state('X', 'P2_r0', { exit: 'xX()' });
+  const p1 = b.state('P1', 'P2_r1', { exit: 'xP1()' }, 2);
+  const a = b.state('A', 'P1_r0', { exit: 'xA()' });
+  const bb = b.state('B', 'P1_r1', { exit: 'xB()' });
+  const out1 = b.state('Out1', 'P2_r1', { entry: 'eOut1()' });
+  const out2 = b.state('Out2', 'r_root', { entry: 'eOut2()' });
+  b.init(p2);
+  b.init(x, 'P2_r0');
+  b.init(p1, 'P2_r1');
+  b.init(a, 'P1_r0');
+  b.init(bb, 'P1_r1');
+  b.t(x, out2, { triggers: ['e'], action: 'x()' });
+  b.t(a, out1, { triggers: ['e'], action: 'a()' });
+  return b.model;
+}
+
+/** C's local transition to itself on `reset`: its `regions` regions start again, without C's exit and entry. */
+export function localSelf(regions: number): FsmModel {
+  const b = new ModelBuilder(`LocalSelf${regions}`);
+  const c = b.state('C', 'r_root', { entry: 'eC()', exit: 'xC()' }, regions);
+  b.init(c);
+  for (let i = 0; i < regions; i++) {
+    const s1 = b.state(`S${i}a`, `C_r${i}`, { entry: `e${i}a()`, exit: `x${i}a()` });
+    const s2 = b.state(`S${i}b`, `C_r${i}`, { exit: `x${i}b()` });
+    b.init(s1, `C_r${i}`);
+    b.t(s1, s2, { triggers: ['next'] });
+  }
+  b.t(c, c, { kind: 'local', triggers: ['reset'], action: 'r()' });
+  return b.model;
+}
+
+/**
+ * C's entry points: `in` leads to C's own border (its region starts by default, after the effect), `skip` to C's exit
+ * point `out` (C is entered and left at once).
+ */
+export function ownBorder(): FsmModel {
+  const b = new ModelBuilder('OwnBorder');
+  const off = b.state('Off', 'r_root', { entry: 'eOff()', exit: 'xOff()' });
+  const c = b.state('C', 'r_root', { entry: 'eC()', exit: 'xC()' }, 1);
+  const a = b.state('A', 'C_r0', { entry: 'eA()', exit: 'xA()' });
+  const inPoint = b.vertex('entryPoint', c, { name: 'in' });
+  const skip = b.vertex('entryPoint', c, { name: 'skip' });
+  const out = b.vertex('exitPoint', c, { name: 'out' });
+  b.init(off);
+  b.init(a, 'C_r0');
+  b.t(off, inPoint, { triggers: ['on'] });
+  b.t(off, skip, { triggers: ['skip'] });
+  b.t(inPoint, c, { action: 'start()' });
+  b.t(skip, out, { action: 'pass()' });
+  b.t(out, off);
+  b.t(c, off, { triggers: ['off'] });
   return b.model;
 }

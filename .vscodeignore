@@ -17,4 +17,5 @@ scripts/**
 CLAUDE.md
 .gitignore
 common/api-cases/**
+common/docs/**
 common/schemas/api.schema.json
