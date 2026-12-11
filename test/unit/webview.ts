@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Browser, Page, chromium } from 'playwright';
 import { LostError, checkText, readMachine, submachineSummaries, validate, writeMachine } from '../../src/common';
-import { FsmModel, MachineInfo, hasDefaultEntry, machineConnectionPoints } from '../../src/model';
+import { FsmModel, MachineInfo, hasDefaultEntry, machineConnectionPoints, machineName } from '../../src/model';
 import { root } from './harness';
 
 const HTML = `<!DOCTYPE html>
@@ -162,10 +162,10 @@ export class Webview {
 
   private async update(): Promise<void> {
     // As the provider lists the workspace's machines and resolves the submachine states' paths (all in one folder).
-    const machines: MachineInfo[] = Object.entries(this.others).map(([href, m]) => ({ href, name: m.name, file: href, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m) }));
+    const machines: MachineInfo[] = Object.entries(this.others).map(([href, m]) => ({ href, name: machineName(m), file: href, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m) }));
     const submachines = await submachineSummaries('', this.model, async (_, path) => {
       const m = this.others[path];
-      return m ? { key: path, name: m.name, file: path, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), model: m } : null;
+      return m ? { key: path, name: machineName(m), file: path, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), model: m } : null;
     });
     let issues: unknown[] = [];
     try {

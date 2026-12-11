@@ -17,7 +17,7 @@
  */
 import * as vscode from 'vscode';
 import { FsmEditorProvider } from '../fsmEditorProvider';
-import { FsmModel, ModelIndex } from '../model';
+import { FsmModel, ModelIndex, machineName } from '../model';
 import { loadModel, submachineFiles } from '../common';
 import { basename, decodeText } from '../util';
 import { TraceFormat, TraceRecord, detectFormat, traceFormats } from './format';
@@ -350,9 +350,9 @@ export class TracePlayer implements vscode.WebviewViewProvider {
       if (this.modelsDirty) await this.refresh();
       const open = new Set(vscode.workspace.textDocuments.map((d) => d.uri.toString()));
       const items = [...this.machines.values()]
-        .sort((a, b) => Number(open.has(b.uri)) - Number(open.has(a.uri)) || a.model.name.localeCompare(b.model.name))
+        .sort((a, b) => Number(open.has(b.uri)) - Number(open.has(a.uri)) || machineName(a.model).localeCompare(machineName(b.model)))
         .map((m) => ({
-          label: m.model.name,
+          label: machineName(m.model),
           description: vscode.workspace.asRelativePath(vscode.Uri.parse(m.uri)),
           detail: open.has(m.uri) ? 'open' : undefined,
           picked: m.uri === trace.machineUri,
@@ -436,7 +436,7 @@ export class TracePlayer implements vscode.WebviewViewProvider {
     for (const trace of this.traces) {
       if (trace.machineUri && !trace.instance) {
         const m = this.machines.get(trace.machineUri) ?? (await this.readMachine(vscode.Uri.parse(trace.machineUri)));
-        if (m) trace.instance = { key: `${trace.uri.toString()}#`, label: `${m.model.name} (${basename(trace.uri.path)})`, uri: m.uri, model: m.model, ix: m.ix };
+        if (m) trace.instance = { key: `${trace.uri.toString()}#`, label: `${machineName(m.model)} (${basename(trace.uri.path)})`, uri: m.uri, model: m.model, ix: m.ix };
       }
       for (const rec of trace.records) {
         const path = rec.machine;
@@ -459,7 +459,7 @@ export class TracePlayer implements vscode.WebviewViewProvider {
   /** The instance `path` designates (`Order`, `Order.Payment`), or null when no machine fits. */
   private async resolveInstance(path: string, problem: (text: string) => void): Promise<Instance | null> {
     const ident = (s: string) => s.trim().replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
-    const named = (m: Machine, name: string) => m.model.name === name || ident(m.model.name) === name;
+    const named = (m: Machine, name: string) => machineName(m.model) === name || ident(machineName(m.model)) === name;
     const segments = path.split('.');
     // The open machines first, then the others.
     const open = new Set(vscode.workspace.textDocuments.map((d) => d.uri.toString()));
@@ -472,7 +472,7 @@ export class TracePlayer implements vscode.WebviewViewProvider {
     for (const seg of segments.slice(1)) {
       const state = machine.model.vertices.find((v) => v.type === 'state' && v.submachine && (v.id === seg || v.name === seg || ident(v.name) === seg));
       if (!state) {
-        problem(`${machine.model.name} has no submachine state '${seg}' (${path}).`);
+        problem(`${machineName(machine.model)} has no submachine state '${seg}' (${path}).`);
         return null;
       }
       const file = submachineFiles({ ...machine.model, vertices: [state] })[0];
@@ -483,7 +483,7 @@ export class TracePlayer implements vscode.WebviewViewProvider {
         if (sub) this.machines.set(uri.toString(), sub);
       }
       if (!sub) {
-        problem(`The submachine of ${machine.model.name}.${state.name || seg} (${file}) cannot be read (${path}).`);
+        problem(`The submachine of ${machineName(machine.model)}.${state.name || seg} (${file}) cannot be read (${path}).`);
         return null;
       }
       machine = sub;
@@ -630,7 +630,7 @@ export class TracePlayer implements vscode.WebviewViewProvider {
         format: t.format.name,
         // Lines naming no machine: the one chosen for them ('' when none yet).
         needsMachine: t.records.some((r) => !r.machine),
-        machine: t.instance?.model.name ?? '',
+        machine: t.instance ? machineName(t.instance.model) : '',
         records: t.records.length,
         error: t.error ?? '',
       })),

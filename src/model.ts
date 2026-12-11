@@ -6,12 +6,13 @@
  * for the elements it creates.
  *
  * The hierarchy is flat: every vertex points to its owner through `parent`,
- * which is either a region id (root region of the machine or a region of a
- * composite state) or, for connection points, the id of the owning state.
+ * which is either the id of a region of a composite state or, for connection
+ * points, the id of the owning state.
  *
- * Entry/exit points whose parent is a top-level region are connection points
- * of the state machine itself; a submachine state that references this machine
- * exposes them through `connectionPointRef` vertices placed on its border.
+ * One vertex has no parent (''): the machine's top state, a composite state that
+ * holds everything else. Its name is the machine's, and its entry and exit points
+ * are the machine's; a submachine state that references this machine exposes them
+ * through `connectionPointRef` vertices placed on its border.
  */
 
 export type VertexType =
@@ -118,15 +119,24 @@ export interface Transition {
 
 export interface FsmModel {
   version: 1;
-  name: string;
   kind: 'behavioral' | 'protocol';
   /** The name of the classifier the machine belongs to. */
   context?: string;
   documentation?: string;
-  regions: Region[];
+  /** The machine's top state among them (see `topState`). */
   vertices: Vertex[];
   transitions: Transition[];
 }
+
+/** The machine's top state: the vertex without a parent. */
+export function topState(model: FsmModel): Vertex {
+  const top = model.vertices.find((v) => !v.parent);
+  if (!top) throw new Error('The model has no top state.');
+  return top;
+}
+
+/** The machine's name: its top state's. */
+export const machineName = (model: FsmModel): string => topState(model).name;
 
 export const PSEUDOSTATES: ReadonlySet<VertexType> = new Set<VertexType>([
   'initial',
@@ -153,17 +163,17 @@ export interface ConnectionPointInfo {
   kind: PointKind;
 }
 
-/** Entry/exit points owned by the state machine itself (placed in a top-level region). */
+/** The machine's own entry and exit points: its top state's. */
 export function machineConnectionPoints(model: FsmModel): ConnectionPointInfo[] {
-  const top = new Set(model.regions.map((r) => r.id));
+  const top = topState(model).id;
   return model.vertices
-    .filter((v) => (v.type === 'entryPoint' || v.type === 'exitPoint') && top.has(v.parent))
+    .filter((v) => (v.type === 'entryPoint' || v.type === 'exitPoint') && v.parent === top)
     .map((v) => ({ id: v.name, name: v.name, kind: v.type === 'entryPoint' ? 'entry' : 'exit' }));
 }
 
-/** Whether the machine can be started by default: an initial pseudostate in every top-level region that holds states. */
+/** Whether the machine can be started by default: an initial pseudostate in every region of its top state that holds states. */
 export function hasDefaultEntry(model: FsmModel): boolean {
-  return model.regions.every(
+  return topState(model).regions!.every(
     (r) => model.vertices.some((v) => v.parent === r.id && v.type === 'initial') || !model.vertices.some((v) => v.parent === r.id && (v.type === 'state' || v.type === 'final')),
   );
 }
@@ -181,7 +191,7 @@ export interface MachineInfo {
 
 /** What entering a machine leads to at once, through completion transitions alone, without waiting for an event. */
 export interface AtOnce {
-  /** It may finish: every top-level region reaches a final state. */
+  /** It may finish: every region of its top state reaches a final state. */
   finishes: boolean;
   /** The names of its exit points it may leave through. */
   exits: string[];
@@ -199,13 +209,12 @@ export type SubmachineInfo = Record<string, { found: boolean; name?: string; fil
 export function defaultModel(name = 'StateMachine', kind: FsmModel['kind'] = 'behavioral'): FsmModel {
   return {
     version: 1,
-    name,
     kind,
     documentation: '',
-    regions: [{ id: 'r_root', name: '' }],
     vertices: [
-      { id: 'v_init', type: 'initial', name: '', parent: 'r_root', x: 60, y: 80, w: 20, h: 20 },
-      { id: 'v_idle', type: 'state', name: name === 'Idle' ? 'Idle1' : 'Idle', parent: 'r_root', x: 160, y: 60, w: 140, h: 60, regions: [] },
+      { id: 'top', type: 'state', name, parent: '', x: 0, y: 0, w: 600, h: 360, regions: [{ id: 'r_root', name: '' }] },
+      { id: 'v_init', type: 'initial', name: '', parent: 'r_root', x: 60, y: 100, w: 20, h: 20 },
+      { id: 'v_idle', type: 'state', name: name === 'Idle' ? 'Idle1' : 'Idle', parent: 'r_root', x: 160, y: 80, w: 140, h: 60, regions: [] },
     ],
     transitions: [
       { id: 't_init', source: 'v_init', target: 'v_idle', kind: 'external', triggers: [], guard: '', action: '' },
@@ -216,7 +225,6 @@ export function defaultModel(name = 'StateMachine', kind: FsmModel['kind'] = 'be
 /** Fills in defaults so partially specified models are safe to use. */
 export function normalizeModel(m: FsmModel): FsmModel {
   m.version = 1;
-  m.regions = Array.isArray(m.regions) && m.regions.length ? m.regions : [{ id: 'r_root', name: '' }];
   m.vertices = Array.isArray(m.vertices) ? m.vertices : [];
   m.transitions = Array.isArray(m.transitions) ? m.transitions : [];
   m.kind = m.kind === 'protocol' ? 'protocol' : 'behavioral';
@@ -247,7 +255,7 @@ export function normalizeModel(m: FsmModel): FsmModel {
 
 /**
  * Keeps the groups the diagram can show. A group is the vertices sharing a `group` id: those on a state's
- * border leave it, and so do those outside the region of its first member (in file order). A group left
+ * border, and the top state, leave it, and so do those outside the region of its first member (in file order). A group left
  * with fewer than two members is dissolved.
  */
 export function normalizeGroups(m: FsmModel): void {
@@ -255,7 +263,7 @@ export function normalizeGroups(m: FsmModel): void {
   const parents = new Map<string, string>();
   const counts = new Map<string, number>();
   for (const v of m.vertices) {
-    if (typeof v.group !== 'string' || !v.group || isBorderVertex(v, vertices)) {
+    if (typeof v.group !== 'string' || !v.group || !v.parent || isBorderVertex(v, vertices)) {
       delete v.group;
       continue;
     }
@@ -273,12 +281,9 @@ export function normalizeGroups(m: FsmModel): void {
 /** Helper giving tree navigation over the flat model. */
 export class ModelIndex {
   readonly vertices = new Map<string, Vertex>();
-  readonly regionOwner = new Map<string, Vertex | null>();
+  readonly regionOwner = new Map<string, Vertex>();
 
   constructor(readonly model: FsmModel) {
-    for (const r of model.regions) {
-      this.regionOwner.set(r.id, null);
-    }
     for (const v of model.vertices) {
       this.vertices.set(v.id, v);
       for (const r of v.regions ?? []) {

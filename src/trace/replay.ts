@@ -235,10 +235,13 @@ export function replay(entries: TimelineEntry[], cursor: number, kinds: Map<stri
   return out;
 }
 
-/** Enters `v`: its enclosing states become active, and whatever else was active in its region is left. */
+/**
+ * Enters `v`: its enclosing states become active, and whatever else was active in its region is left. The machine's
+ * top state, around everything, is active when the trace says so: the code of many machines has no such state.
+ */
 function enter(run: InstanceRun, v: Vertex): void {
   const ix = run.inst.ix;
-  for (const s of [...ix.ancestors(v).reverse(), v]) {
+  for (const s of [...ix.ancestors(v).filter((a) => a.parent).reverse(), v]) {
     if (run.active.has(s.id)) continue;
     for (const id of [...run.active]) {
       const other = ix.vertices.get(id);

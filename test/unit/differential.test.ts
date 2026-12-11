@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { it } from 'node:test';
-import { FsmModel } from '../../src/model';
+import { FsmModel, machineName } from '../../src/model';
 import { Case, build, generateSml, play, toolchain } from './cpp';
 import { FakeClock, bundled, fileOf, load, recorder, run } from './harness';
 import { CONDITIONS, activitiesOf, eventsOf, hasEntry, machines, random } from './randomMachines';
@@ -30,10 +30,10 @@ interface Compared {
 /** Runs the script of `seed` on the TypeScript; returns it as the C++ driver's script, or why it couldn't run. */
 async function typescript(models: FsmModel[], seed: number): Promise<string[] | string> {
   const main = models[0];
-  const classes = await load(Object.fromEntries(models.map((m) => [`${m.name}.fsm`, m])));
+  const classes = await load(Object.fromEntries(models.map((m) => [`${machineName(m)}.fsm`, m])));
   const rec = recorder();
   const clock = new FakeClock();
-  const m = new classes[main.name](rec.actions, { clock });
+  const m = new classes[machineName(main)](rec.actions, { clock });
   const r = random(seed ^ 0x2545f491);
   const activities = activitiesOf(models);
   const events = eventsOf(models);
@@ -82,7 +82,7 @@ it('the TypeScript and C++ templates do the same with every machine the validato
   let refused = 0;
   for (let seed = 1; seed <= count; seed++) {
     const models = machines(seed);
-    const files = Object.fromEntries(models.map((m) => [`${m.name}.fsm`, m]));
+    const files = Object.fromEntries(models.map((m) => [`${machineName(m)}.fsm`, m]));
     if ((await run(files, template, 'ts.jinja')).exitCode !== 0) continue;
     // What Boost.SML can't run, the template refuses with an error.
     if (!(await generateSml(files).then(() => true, () => false))) {
@@ -95,11 +95,11 @@ it('the TypeScript and C++ templates do the same with every machine the validato
   }
   t.diagnostic(`of ${count} seeds, ${compared.length} machines compared, ${refused} refused by sml.jinja`);
   assert.ok(compared.length > 0, 'no machine to compare: the generator needs tuning');
-  const cases: Case[] = compared.map((c) => ({ machines: Object.fromEntries(c.models.map((m) => [`${m.name}.fsm`, m])) }));
+  const cases: Case[] = compared.map((c) => ({ machines: Object.fromEntries(c.models.map((m) => [`${machineName(m)}.fsm`, m])) }));
   const exe = await build(cases, tools);
   try {
     for (const c of compared) {
-      const { actual, expected } = play(exe, c.models[0].name, c.script);
+      const { actual, expected } = play(exe, machineName(c.models[0]), c.script);
       const at = expected.findIndex((e, i) => actual[i] !== e);
       if (at < 0 && actual.length === expected.length) continue;
       // The commands up to the one whose answer differs (each command but set has two answers: take, active).

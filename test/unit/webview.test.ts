@@ -118,7 +118,7 @@ describe('webview', () => {
       await view.page.keyboard.press('s');
       await view.page.mouse.click(p.x, p.y);
       const m = await view.nextEdit(0);
-      assert.equal(m.vertices.filter((v) => v.type === 'state').length, 3);
+      assert.equal(m.vertices.filter((v) => v.type === 'state' && v.parent).length, 3);
       assert.ok(named(m, 'State'), 'the new state is named State');
       await view.close();
     });
@@ -240,7 +240,7 @@ describe('webview', () => {
       await select(view, named(view.model, 'A')!.id);
       await view.page.keyboard.press('ControlOrMeta+d');
       const m = await view.nextEdit(0);
-      assert.equal(m.vertices.filter((v) => v.type === 'state').length, 3);
+      assert.equal(m.vertices.filter((v) => v.type === 'state' && v.parent).length, 3);
       await view.close();
     });
 

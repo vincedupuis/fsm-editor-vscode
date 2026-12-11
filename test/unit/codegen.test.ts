@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadModel } from '../../src/common';
 import { FakeClock, GenerateFailure, ModelBuilder, codeModel, generate, idOf, load, recorder, root, run } from './harness';
-import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, localSelf, loopback, mixed, nestedLeave, ordered, ownBorder, picker, restart, shared, sharer, underneath, waits } from './semanticsMachines';
+import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, localSelf, loopback, mixed, nestedLeave, ordered, ownBorder, picker, restart, shared, sharer, topped, toppedHost, underneath, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -650,9 +650,54 @@ describe('semantics', () => {
     assert.deepEqual(m.activeStates, ['Wide']);
   });
 
+  it("the machine's top state: entered first and left last, with transitions, a deferred event and a completion of its own", async () => {
+    const { Topped, ToppedHost } = await load({ 'ToppedHost.fsm': toppedHost(), 'Topped.fsm': topped() });
+    const rec = recorder();
+    const m = new Topped(rec.actions);
+    const send = (event: string) => {
+      m.dispatch(event);
+      return rec.take();
+    };
+    m.start();
+    assert.deepEqual(rec.take(), ['eTop', 'eA']);
+    assert.deepEqual(m.activeStates, ['A']);
+    assert.deepEqual(send('ping'), ['pong']);
+    assert.deepEqual(send('reset'), ['xA', 'xTop', 'anew', 'eTop', 'eA']);
+    assert.deepEqual(send('later'), []);
+    assert.deepEqual(send('next'), ['xA', 'eB', 'late']);
+    assert.deepEqual(send('back'), ['xB', 'xTop', 'eTop', 'eB']);
+    assert.deepEqual(send('again'), ['xB', 'xTop', 'way', 'eTop', 'eB']);
+    assert.deepEqual(send('jump'), ['xB', 'leap', 'eB']);
+    rec.conditions.more = true;
+    assert.deepEqual(send('done'), ['xB', 'more', 'xTop', 'loop', 'eTop', 'eA']);
+    assert.equal(m.isFinished, false);
+    rec.conditions.more = false;
+    assert.deepEqual(send('jump'), ['xA', 'leap', 'eB']);
+    assert.deepEqual(send('done'), ['xB', 'more', 'xTop']);
+    assert.equal(m.isFinished, true);
+    m.start();
+    rec.take();
+    m.stop();
+    assert.deepEqual(rec.take(), ['xA', 'xTop']);
+
+    // As a submachine: it is entered and left with its state, and its own transitions stay inside the state.
+    const host = new ToppedHost(rec.actions);
+    const step = (event: string) => {
+      host.dispatch(event);
+      return rec.take();
+    };
+    host.start();
+    assert.deepEqual(step('go'), ['eS', 'S.eTop', 'S.eA']);
+    assert.deepEqual(step('reset'), ['S.xA', 'S.xTop', 'S.anew', 'S.eTop', 'S.eA']);
+    assert.deepEqual(step('leave'), ['S.xA', 'S.xTop', 'xS']);
+    assert.deepEqual(step('goIn'), ['eS', 'S.eTop', 'S.eB']);
+    assert.deepEqual(step('done'), ['S.xB', 'S.more', 'S.xTop', 'xS', 'over']);
+    assert.deepEqual(host.activeStates, ['Idle']);
+  });
+
   it('enters each top-level region once through an entry point targeting another top-level region', async () => {
     const sub = new ModelBuilder('Sub');
-    sub.model.regions = [{ id: 'r1', name: 'one' }, { id: 'r2', name: 'two' }];
+    sub.top.regions = [{ id: 'r1', name: 'one' }, { id: 'r2', name: 'two' }];
     sub.state('A', 'r1', { entry: 'enterA()' });
     sub.state('B', 'r2', { entry: 'enterB()' });
     sub.state('C', 'r2', { entry: 'enterC()' });
@@ -671,7 +716,7 @@ describe('semantics', () => {
     m.start();
     rec.take();
     m.dispatch('go');
-    assert.deepEqual(rec.take(), ['S.enterC', 'S.enterA']);
+    assert.deepEqual(rec.take(), ['S.enterA', 'S.enterC']);
     const steps = (await codeModel(sub.model)).entryPoints[0].steps;
     assert.ok(!steps.some((s: any) => s.kind === 'exitRegion'));
   });

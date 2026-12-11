@@ -191,7 +191,6 @@
     V = new Map();
     T = new Map();
     regionOwner = new Map();
-    for (const r of model.regions) regionOwner.set(r.id, null);
     for (const v of model.vertices) {
       V.set(v.id, v);
       for (const r of v.regions || []) regionOwner.set(r.id, v);
@@ -203,7 +202,9 @@
   const isCP = (v) => v.type === 'connectionPointRef' || ((v.type === 'entryPoint' || v.type === 'exitPoint') && V.has(v.parent));
   const isPointType = (t) => t === 'entryPoint' || t === 'exitPoint' || t === 'connectionPointRef';
   const refKind = (v) => (v.pointKind === 'exit' ? 'exit' : 'entry');
-  const rootRegion = () => model.regions[0].id;
+  /** The machine's top state, which holds everything else: the vertex without a parent. Its name is the machine's. */
+  const topState = () => model.vertices.find((v) => !v.parent);
+  const isTop = (v) => !!v && !v.parent;
 
   function owner(v) {
     return (isCP(v) ? V.get(v.parent) : regionOwner.get(v.parent)) || null;
@@ -222,11 +223,12 @@
   const depth = (v) => ancestors(v).length;
   const isInside = (v, id) => ancestors(v).some((a) => a.id === id);
   /**
-   * Are `a` and `b` in different regions of the innermost state (or the machine) containing both, as a fork's targets
-   * and a join's sources must be (14.5.6.7)?
+   * Are `a` and `b` in different regions of the innermost state containing both, as a fork's targets and a join's
+   * sources must be (14.5.6.7)?
    */
   function orthogonal(a, b) {
-    const lca = ancestors(a).find((x) => isInside(b, x.id)) || null;
+    const lca = ancestors(a).find((x) => isInside(b, x.id));
+    if (!lca) return false;
     const ra = stateRegionOf(a, lca);
     const rb = stateRegionOf(b, lca);
     return ra !== null && rb !== null && ra !== rb;
@@ -246,8 +248,8 @@
   }
 
   // ---------------------------------------------------------------- names
-  // Names are the elements' identity in the file: unique in the machine (the machine's, the elements', the regions'
-  // of an owner with several), unique on their state for points. A name ending with * is generated (the extension
+  // Names are the elements' identity in the file: unique in the machine (the elements', its top state's, which is the
+  // machine's, the regions' of a state with several), unique on their state for points. A name ending with * is generated (the extension
   // gives one to what has none) and isn't shown.
   const isGenerated = (n) => typeof n === 'string' && n.endsWith('*');
   /** A name as the diagram shows it: nothing for a generated one. */
@@ -282,11 +284,10 @@
   const NAMED = new Set(['state', 'choice', 'junction', 'fork', 'join', 'final', 'terminate', 'comment']);
   /** The names in use in the machine, but those of `except` (an element or region). */
   function usedNames(except) {
-    const names = new Set([model.name]);
+    const names = new Set();
     const regions = (list) => {
       if (list.length > 1) for (const r of list) if (r !== except && r.name) names.add(r.name);
     };
-    regions(model.regions);
     for (const v of model.vertices) {
       if (v !== except && NAMED.has(v.type) && v.name) names.add(v.name);
       regions(v.regions || []);
@@ -294,24 +295,22 @@
     return names;
   }
   /**
-   * The check of a name field for `e` (an element, a region, a point, or the model itself): no spaces, '.' or '*',
-   * unique.
-   * An empty name gives the element a generated one (the machine needs a name).
+   * The check of a name field for `e` (an element, a region or a point): no spaces, '.' or '*', unique.
+   * An empty name gives the element a generated one (the top state, whose name is the machine's, needs a name).
    */
   function nameCheck(e) {
     return (val) => {
       const n = String(val).trim();
       if (/[.*\s]/.test(n)) return { ok: false, error: "A name can't contain spaces, '.' or '*'." };
-      if (!n) return e === model ? { ok: false, error: 'The state machine needs a name.' } : { ok: true, value: '' };
+      if (!n) return e === topState() ? { ok: false, error: 'The state machine needs a name.' } : { ok: true, value: '' };
       if (n === shown(e.name)) return { ok: true, value: n };
       if (e.type === 'entryPoint' || e.type === 'exitPoint') {
-        const owner = V.get(e.parent);
-        const mates = model.vertices.filter((p) => p !== e && (p.type === 'entryPoint' || p.type === 'exitPoint') && (owner ? p.parent === owner.id : !V.has(p.parent)));
+        const mates = model.vertices.filter((p) => p !== e && (p.type === 'entryPoint' || p.type === 'exitPoint') && p.parent === e.parent);
         const reserved = n === 'initial' || n === 'history' || n === 'deepHistory';
         if (mates.some((p) => p.name === n) || reserved) return { ok: false, error: `'${n}' can't name this point: ${reserved ? 'it names initial and history pseudostates' : 'another point of its state has it'}.` };
         return { ok: true, value: n };
       }
-      if (usedNames(e === model ? null : e).has(n) && !(e === model && n === model.name)) return { ok: false, error: `'${n}' is already used in this state machine: names are unique.` };
+      if (usedNames(e).has(n)) return { ok: false, error: `'${n}' is already used in this state machine: names are unique.` };
       return { ok: true, value: n };
     };
   }
@@ -981,7 +980,8 @@
           }
         }
         s += `<rect class="shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"${st}/>`;
-        const title = shown(v.name) + (v.submachine ? ` : ${machineLabel(v.submachine)}` : '');
+        // UML 14.4.4.1: the keyword «protocol» next to a protocol state machine's name, its top state's.
+        const title = shown(v.name) + (v.submachine ? ` : ${machineLabel(v.submachine)}` : isTop(v) && model.kind === 'protocol' ? ' «protocol»' : '');
         const centered = !regions.length && !lines.length;
         const inv = invariantInside(v);
         const invText = inv ? `[${v.invariant}]` : '';
@@ -1159,6 +1159,8 @@
   function renderAnchors(v) {
     let s = '';
     for (const a of v.anchors || []) {
+      // The top state is around every comment: no line.
+      if (isTop(V.get(a))) continue;
       // An internal transition drawn in its state's compartment: the line goes to the state; a region: to its area.
       const t = T.get(a);
       const target = V.get(a) || regionRectOf(a) || (t && t.kind === 'internal' && t.source === t.target && V.get(t.source)?.type === 'state' ? V.get(t.source) : null);
@@ -1335,7 +1337,6 @@
   }
 
   function normalize(m) {
-    m.regions = Array.isArray(m.regions) && m.regions.length ? m.regions : [{ id: 'r_root', name: '' }];
     m.vertices = Array.isArray(m.vertices) ? m.vertices : [];
     m.transitions = Array.isArray(m.transitions) ? m.transitions : [];
     m.kind = m.kind === 'protocol' ? 'protocol' : 'behavioral';
@@ -1530,7 +1531,6 @@ text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f1f1
 .tlabel{paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}`;
 
   function contentBounds() {
-    if (!model.vertices.length) return { x: 0, y: 0, w: 400, h: 300 };
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     const addP = (x, y) => {
       x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y);
@@ -1563,7 +1563,7 @@ text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f1f1
     const vb = `${n1(b.x - pad)} ${n1(b.y - pad)} ${n1(b.w + pad * 2)} ${n1(b.h + pad * 2)}`;
     return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="${Math.ceil(b.w + pad * 2)}" height="${Math.ceil(b.h + pad * 2)}">
-<title>${esc(model.name || 'State machine')}</title>
+<title>${esc(topState().name || 'State machine')}</title>
 <style>${EXPORT_CSS}</style>
 <rect x="${n1(b.x - pad)}" y="${n1(b.y - pad)}" width="${n1(b.w + pad * 2)}" height="${n1(b.h + pad * 2)}" fill="#fff"/>
 ${scene(true)}
@@ -1666,14 +1666,21 @@ ${scene(true)}
     if (!toolSticky) setTool(null);
   }
 
+  /** The region of the top state at `p`, or the one nearest to it: what is added outside of it goes in there, and it grows. */
+  function topRegionAt(p) {
+    const away = (r) => Math.hypot(p.x - clamp(p.x, r.x, r.x + r.w), p.y - clamp(p.y, r.y, r.y + r.h));
+    return regionRects(topState()).reduce((a, b) => (away(b) < away(a) ? b : a)).id;
+  }
+
   function createVertex(toolId, p) {
     const def = TOOL_BY_ID.get(toolId);
     if (!def || !def.create) return;
     reindex();
     const v = Object.assign({ id: uid('v'), name: '', parent: '', x: 0, y: 0 }, def.create());
     if (isPointType(v.type)) {
-      const s = stateAt(p, new Set());
-      if (s && s.submachine && v.type !== 'connectionPointRef') {
+      // Not on another state: on the top state, a point of the state machine itself.
+      const s = stateAt(p, new Set()) || topState();
+      if (s.submachine && v.type !== 'connectionPointRef') {
         // On a submachine state, UML uses a reference to the submachine's own entry/exit point.
         const kind = v.type === 'exitPoint' ? 'exit' : 'entry';
         v.type = 'connectionPointRef';
@@ -1682,7 +1689,7 @@ ${scene(true)}
         toast(`Added a connection point reference: pick the ${kind} point of '${machineLabel(s.submachine)}' it refers to.`);
       }
       if (v.type === 'connectionPointRef') {
-        if (!s || !s.submachine) {
+        if (!s.submachine) {
           toast('Connection point references go on the border of a submachine state.');
           return;
         }
@@ -1693,25 +1700,19 @@ ${scene(true)}
           v.pointKind = pick.kind;
         }
       }
-      if (s && v.type !== 'connectionPointRef' && !(s.regions || []).length) {
+      if (v.type !== 'connectionPointRef' && !(s.regions || []).length) {
         toast(`Only composite states have entry and exit points: add a region to '${shown(s.name) || 'the state'}' first.`);
         return;
       }
-      if (s) {
-        v.parent = s.id;
-        snapToBorder(v, s, p);
-      } else {
-        // Not on a state: a connection point of the state machine itself.
-        v.parent = rootRegion();
-        v.name = uniqueName(v.type === 'entryPoint' ? 'in' : 'out');
-        v.x = snap(p.x) - v.w / 2;
-        v.y = snap(p.y) - v.h / 2;
-      }
+      v.parent = s.id;
+      snapToBorder(v, s, p);
+      // The machines using this one name its points.
+      if (isTop(s)) v.name = uniqueName(v.type === 'entryPoint' ? 'in' : 'out');
     } else {
       v.x = snap(p.x - v.w / 2);
       v.y = snap(p.y - v.h / 2);
       const r = regionAt(p, new Set());
-      v.parent = r ? r.id : rootRegion();
+      v.parent = r ? r.id : topRegionAt(p);
       const problem = regionProblem([v], v.parent);
       if (problem) {
         toast(problem);
@@ -1789,6 +1790,7 @@ ${scene(true)}
   }
 
   function removeRegion(state, regionId) {
+    if (isTop(state) && state.regions.length === 1) return; // always composite
     // Its last region: the state would keep entry or exit points that only composite states have.
     if ((state.regions || []).length === 1 && model.vertices.some((p) => p.parent === state.id && (p.type === 'entryPoint' || p.type === 'exitPoint'))) {
       toast(`'${shown(state.name) || 'The state'}' has entry or exit points, which only composite states have: remove them first.`);
@@ -2191,7 +2193,7 @@ ${scene(true)}
   function removeVertices(ids, transitionIds = new Set()) {
     model.vertices = model.vertices.filter((v) => !ids.has(v.id));
     model.transitions = model.transitions.filter((t) => !transitionIds.has(t.id) && !ids.has(t.source) && !ids.has(t.target));
-    const alive = new Set([...model.vertices.map((v) => v.id), ...model.transitions.map((t) => t.id), ...allRegions().map((r) => r.id), MACHINE]);
+    const alive = new Set([...model.vertices.map((v) => v.id), ...model.transitions.map((t) => t.id), ...allRegions().map((r) => r.id)]);
     for (const v of model.vertices) {
       // An anchor that named nothing in the file (U+E001/U+E002 and its reference) is kept as it is.
       if (v.anchors) v.anchors = v.anchors.filter((a) => alive.has(a) || /^[\ue001\ue002]/.test(a));
@@ -2199,12 +2201,19 @@ ${scene(true)}
     selection = new Set([...selection].filter((id) => alive.has(id)));
   }
 
+  /** Deletes the selected elements, with what they contain: all but the top state, which is the state machine. */
   function deleteSelection() {
     if (!selection.size) return;
+    const top = topState();
+    if (selection.size === 1 && selection.has(top.id)) {
+      toast(`'${top.name}' can't be deleted: it is the state machine's top state.`);
+      return;
+    }
     const vs = new Set();
     const ts = new Set();
     for (const id of selection) {
       const v = V.get(id);
+      if (v === top) continue;
       if (v) {
         vs.add(id);
         for (const d of descendants(v)) vs.add(d.id);
@@ -2270,11 +2279,9 @@ ${scene(true)}
   const takesGuard = (source, target) =>
     !!source && !isStart(source) && source.type !== 'fork' && source.type !== 'entryPoint' && !(target && target.type === 'join');
   const noGuard = () => `A transition leaving a fork or an entry point, or entering a join, cannot have a ${model.kind === 'protocol' ? 'precondition' : 'guard'}.`;
-  /** The region of `state` (null: the machine's top-level regions) holding `v`, itself or through the states around it. */
+  /** The region of `state` holding `v`, itself or through the states around it. */
   function stateRegionOf(v, state) {
-    for (const w of [v, ...ancestors(v)]) {
-      if (state ? regionOwner.get(w.parent) === state : model.regions.some((r) => r.id === w.parent)) return w.parent;
-    }
+    for (const w of [v, ...ancestors(v)]) if (state && regionOwner.get(w.parent) === state) return w.parent;
     return null;
   }
   /**
@@ -2290,30 +2297,26 @@ ${scene(true)}
   }
   /** May a transition from `s` to `g` be local: from a composite state or an entry point to what it contains (not to the state itself)? */
   function localOk(s, g) {
-    // The machine's own entry point: everything is inside the machine.
-    if (s && s.type === 'entryPoint' && !V.has(s.parent)) return !!g;
     const container = s && (s.type === 'entryPoint' ? s.parent : s.id);
     // To the state itself, its border, as UML's figure of local transitions draws it (14.2.4.9).
     return !!s && ((s.type === 'state' && (s.regions || []).length > 0) || s.type === 'entryPoint') && !!g && (isInside(g, container) || g.id === container);
   }
   const ELSE_ONLY = '[else] is only allowed on the branches of a choice, junction, exit point or exit reference.';
-  /** A comment's anchor to the state machine itself (which has no id of its own). */
-  const MACHINE = '';
-  /** Every region: the machine's and its states'. */
-  const allRegions = () => [...model.regions, ...model.vertices.flatMap((v) => v.regions || [])];
-  /** The area of region `id` of a composite state, or null (the machine's regions have none). */
+  /** Every region. */
+  const allRegions = () => model.vertices.flatMap((v) => v.regions || []);
+  /** The area of region `id`, or null when there is none. */
   function regionRectOf(id) {
     const owner = regionOwner.get(id);
     const r = owner && regionRects(owner).find((x) => x.id === id);
     // A box like a state's, for the anchor's line to end on its border.
     return r ? { ...r, type: 'state' } : null;
   }
-  /** What a comment's connection ends on under the pointer: an element or a transition, the region of a composite state around it, or the state machine on empty canvas. */
+  /** What a comment's connection ends on under the pointer: an element or a transition, the region of a composite state around it, or the state machine (its top state, with one region) on empty canvas. */
   function anchorTargetUnder(e, p) {
     const id = vertexUnder(e);
     const v = id && V.get(id);
-    if (v && v.type === 'state' && (v.regions || []).length && inRegionArea(v, p)) return regionRects(v).find((r) => inRect(r, p))?.id ?? id;
-    return id || MACHINE;
+    if (v && v.type === 'state' && (v.regions || []).length > (isTop(v) ? 1 : 0) && inRegionArea(v, p)) return regionRects(v).find((r) => inRect(r, p))?.id ?? id;
+    return id || topState().id;
   }
   /** Does another branch of `s` (a choice, junction, exit point or exit reference) than `t` have [else] (its guard, or in a protocol machine its precondition)? */
   const elseTaken = (s, t) => model.transitions.some((x) => x !== t && x.source === s.id && ((model.kind === 'protocol' ? x.precondition : x.guard) || '').trim() === 'else');
@@ -2352,13 +2355,13 @@ ${scene(true)}
    * reference or an exit point of the state machine.
    */
   const canStartFrom = (v) =>
-    !(v.type === 'final' || v.type === 'terminate' || (v.type === 'connectionPointRef' && refKind(v) === 'entry') || (v.type === 'exitPoint' && !V.has(v.parent)));
+    !(v.type === 'final' || v.type === 'terminate' || (v.type === 'connectionPointRef' && refKind(v) === 'entry') || (v.type === 'exitPoint' && isTop(V.get(v.parent))));
   /** The one transition of an initial or history pseudostate, which drawing from it again moves to the new target. */
   const startTransition = (v) => (isStart(v) ? model.transitions.find((t) => t.source === v.id) : undefined);
 
   /** Can a connection drawn from `source` end on element `id` (a vertex, or a transition for a comment's anchor)? */
   function canConnect(source, id) {
-    if (source.type === 'comment') return id !== source.id && (V.has(id) || T.has(id) || id === MACHINE || allRegions().some((r) => r.id === id));
+    if (source.type === 'comment') return id !== source.id && (V.has(id) || T.has(id) || allRegions().some((r) => r.id === id));
     const target = V.get(id);
     if (!target) return false;
     if (target.type === 'comment') return true;
@@ -2461,8 +2464,7 @@ ${scene(true)}
     if (target.type === 'join' && others(model.transitions.filter((t) => t.target === target.id)).some((t) => V.has(t.source) && !orthogonal(V.get(t.source), source))) {
       return 'The sources of a join are in different orthogonal regions.';
     }
-    if (source.type === 'exitPoint' && !V.has(source.parent)) return 'An exit point of the state machine has no outgoing transitions: the submachine state using it continues from its reference.';
-    if (target.type === 'entryPoint' && !V.has(target.parent)) return 'An entry point of the state machine has no incoming transitions: the submachine state using it enters through its reference.';
+    if (source.type === 'exitPoint' && isTop(V.get(source.parent))) return 'An exit point of the state machine has no outgoing transitions: the submachine state using it continues from its reference.';
     if (source.type === 'entryPoint' && V.has(source.parent) && !isInside(target, source.parent) && target.id !== source.parent) return 'A transition leaving an entry point goes to a vertex inside its state, or to the state itself.';
     // Its state is left through it: from inside, or from the state itself.
     if (target.type === 'exitPoint' && V.has(target.parent) && source.id !== target.parent && !isInside(source, target.parent)) return 'A transition entering an exit point comes from inside its state, or from the state itself.';
@@ -2477,8 +2479,8 @@ ${scene(true)}
     if (source.type === 'exitPoint' && V.has(source.parent) && isInside(target, source.parent) && !(target.type === 'entryPoint' && target.parent === source.parent)) return 'A transition leaving an exit point goes to a vertex outside its state, to the state itself or to one of its entry points.';
     if (target.type === 'connectionPointRef' && refKind(target) === 'entry' && isInside(source, target.parent) && !(source.type === 'connectionPointRef' && refKind(source) === 'exit' && source.parent === target.parent)) return 'A transition into an entry reference comes from outside its submachine state, from the state itself or from one of its exit references.';
     if (source.type === 'entryPoint') {
-      // One transition into each region of its state (of the machine, for the machine's own).
-      const state = V.get(source.parent) || null;
+      // One transition into each region of its state.
+      const state = V.get(source.parent);
       const region = stateRegionOf(target, state);
       const others = model.transitions.filter((t) => t.source === source.id && t !== moving && !(drag && drag.kind === 'reconnect' && drag.t === t));
       if (region && others.some((t) => V.get(t.target) && stateRegionOf(V.get(t.target), state) === region)) return 'An entry point has one transition into each region.';
@@ -2516,7 +2518,8 @@ ${scene(true)}
     const ids = new Set();
     for (const id of selection) {
       const v = V.get(id);
-      if (!v) continue;
+      // Not the top state: it is the state machine.
+      if (!v || isTop(v)) continue;
       ids.add(id);
       for (const d of descendants(v)) ids.add(d.id);
     }
@@ -2554,7 +2557,7 @@ ${scene(true)}
       const roots = vertices.filter((v) => !map.has(v.parent));
       offX = snap(at.x) - Math.min(...roots.map((v) => v.x));
       offY = snap(at.y) - Math.min(...roots.map((v) => v.y));
-      target = regionAt(at, new Set());
+      target = regionAt(at, new Set())?.id ?? topRegionAt(at);
     } else {
       pasteCount++;
       offX = offY = 20 * pasteCount;
@@ -2577,15 +2580,14 @@ ${scene(true)}
       if (NAMED.has(v.type)) v.name = fresh(v.name);
       v.regions = (v.regions || []).map((r) => ({ ...r, id: map.get(r.id), name: fresh(r.name) }));
       if (map.has(v.parent)) v.parent = map.get(v.parent);
-      else if (isCP(v)) {
-        if (!V.has(v.parent)) continue;
-        // On the border of a state that isn't copied: back onto its border, from where the offset put it.
-        snapToBorder(v, V.get(v.parent), center(v));
-      } else if (at && v.type !== 'entryPoint' && v.type !== 'exitPoint') {
-        v.parent = target ? target.id : rootRegion();
-      } else if (at || !regionOwner.has(v.parent)) {
-        v.parent = rootRegion();
-      }
+      else if (isPointType(v.type)) {
+        // On the border of a state that isn't copied: back onto its border, from where the offset put it; onto the
+        // top state's, when it isn't in this diagram (a reference is left out, above).
+        const s = V.get(v.parent) || topState();
+        v.parent = s.id;
+        snapToBorder(v, s, center(v));
+      } else if (at) v.parent = target;
+      else if (!regionOwner.has(v.parent)) v.parent = topRegionAt(center(v));
       // A region has one initial, one shallow and one deep history pseudostate at most: a copy that would be a second is left out.
       if (!map.has(src.parent) && regionProblem([v], v.parent)) {
         map.delete(src.id);
@@ -2700,6 +2702,8 @@ ${scene(true)}
 
   /** Width of a composite state's contour, in screen pixels: a press there takes the state, as its title bar does. */
   const CONTOUR = 6;
+  /** The element `id` under `p`, for a transition's end: none in the top state's regions, which are the empty canvas. */
+  const endAt = (id, p) => (id && isTop(V.get(id)) && inRegionArea(V.get(id), p) ? null : id);
   /** Is `p` inside one of composite state `v`'s regions, away from its contour? There, a press is on empty canvas. */
   function inRegionArea(v, p) {
     const m = CONTOUR / view.zoom;
@@ -2736,7 +2740,7 @@ ${scene(true)}
     if (tool) {
       const def = TOOL_BY_ID.get(tool);
       if (tool === 'transition') {
-        if (hit.kind === 'vertex') {
+        if (hit.kind === 'vertex' && endAt(hit.id, p)) {
           if (canStartFrom(V.get(hit.id))) startConnect(V.get(hit.id), p);
         } else toast('Start the transition on a state or pseudostate.');
       } else if (tool === 'region') {
@@ -3011,12 +3015,12 @@ ${scene(true)}
       case 'connect':
         drag.cur = p;
         // Only where the connection can end: elsewhere it follows the pointer, and dropping it there draws nothing.
-        drag.hover = drag.source.type === 'comment' ? anchorTargetUnder(e, p) : vertexUnder(e);
+        drag.hover = drag.source.type === 'comment' ? anchorTargetUnder(e, p) : endAt(vertexUnder(e), p);
         if (drag.hover !== null && !canConnect(drag.source, drag.hover)) drag.hover = null;
         break;
       case 'reconnect': {
         drag.cur = p;
-        const v = V.get(connectableUnder(e) || '');
+        const v = V.get(endAt(connectableUnder(e), p) || '');
         drag.hover = v && canReconnect(drag.t, drag.end, v) ? v.id : null;
         break;
       }
@@ -3035,6 +3039,7 @@ ${scene(true)}
         const r = normRect(drag.start, p);
         const next = new Set(drag.additive ? drag.base : []);
         for (const v of model.vertices) {
+          if (isTop(v)) continue;
           if (v.x >= r.x && v.y >= r.y && v.x + v.w <= r.x + r.w && v.y + v.h <= r.y + r.h) next.add(v.id);
         }
         for (const t of model.transitions) if (next.has(t.source) && next.has(t.target)) next.add(t.id);
@@ -3116,15 +3121,6 @@ ${scene(true)}
             }
             continue;
           }
-          if (v.type === 'entryPoint' || v.type === 'exitPoint') {
-            // A machine-level point dropped on a state becomes that state's point; elsewhere it stays top-level.
-            const s = stateAt(center(v), exclude);
-            if (s && !s.submachine) {
-              v.parent = s.id;
-              snapToBorder(v, s, center(v));
-            } else v.parent = rootRegion();
-            continue;
-          }
           const rr = dropRegionOf(v, exclude);
           if (rr && !regionProblem([v], rr.id)) {
             const problem = rr.id !== v.parent ? moveProblem(new Map([[v, rr.id]])) : null;
@@ -3144,14 +3140,14 @@ ${scene(true)}
         else render();
         break;
       case 'connect': {
-        const target = d.source.type === 'comment' ? anchorTargetUnder(e, toWorld(e)) : vertexUnder(e);
+        const target = d.source.type === 'comment' ? anchorTargetUnder(e, toWorld(e)) : endAt(vertexUnder(e), toWorld(e));
         if (target !== null && canConnect(d.source, target)) connect(d.source, target);
         else render();
         toolDone();
         break;
       }
       case 'reconnect': {
-        const v = V.get(connectableUnder(e) || '');
+        const v = V.get(endAt(connectableUnder(e), toWorld(e)) || '');
         if (v && canReconnect(d.t, d.end, v)) reconnect(d.t, d.end, v);
         else render();
         break;
@@ -3281,7 +3277,7 @@ ${scene(true)}
 
   // ---------------------------------------------------------------- keyboard
   function selectAll() {
-    selection = new Set(model.vertices.map((v) => v.id));
+    selection = new Set(model.vertices.filter((v) => !isTop(v)).map((v) => v.id));
     renderProps();
     render();
   }
@@ -3617,10 +3613,10 @@ ${scene(true)}
     if (cut) deleteSelection();
   }
 
-  /** The selected elements (without a selected ancestor) and their groups, when they all lie in a composite state's region. */
+  /** The selected elements (without a selected ancestor) and their groups, when they all lie in a region of a composite state other than the top one. */
   function leavingElements() {
     const roots = withGroupMates(selectionRoots());
-    if (!roots.length || !roots.every((v) => !isCP(v) && regionOwner.get(v.parent))) return [];
+    if (!roots.length || !roots.every((v) => !isCP(v) && !isTop(v) && !isTop(regionOwner.get(v.parent)))) return [];
     // Not when a region would get a second initial or history pseudostate.
     const into = new Map();
     for (const v of roots) {
@@ -3716,13 +3712,13 @@ ${scene(true)}
 
   /**
    * Drops the group memberships the diagram can't show, as normalizeGroups (src/model.ts) does: on a state's
-   * border, outside the region of the group's first member, or in a group of one.
+   * border, of the top state, outside the region of the group's first member, or in a group of one.
    */
   function cleanGroups() {
     const parents = new Map();
     const counts = new Map();
     for (const v of model.vertices) {
-      if (typeof v.group !== 'string' || !v.group || isCP(v)) {
+      if (typeof v.group !== 'string' || !v.group || isCP(v) || isTop(v)) {
         delete v.group;
         continue;
       }
@@ -3753,16 +3749,17 @@ ${scene(true)}
   window.addEventListener('blur', closeContextMenu);
 
   /**
-   * The menu of a right-click on an element or on empty canvas (`target`, the element pressed).
+   * The menu of a right-click on an element or on empty canvas (`target`, the element pressed), as the top state is.
    * A right-click on an element selects it unless it is already selected.
    */
   function showContextMenu(target, cx, cy) {
     closeContextMenu();
     if (tool) return;
     const hit = hitTarget(target);
-    const id = hit.kind === 'vertex' || hit.kind === 'transition' || hit.kind === 'label' || hit.kind === 'wp' ? hit.id
+    const on = hit.kind === 'vertex' || hit.kind === 'transition' || hit.kind === 'label' || hit.kind === 'wp' ? hit.id
       : hit.kind === 'handle' && selection.size === 1 ? [...selection][0]
       : null;
+    const id = isTop(V.get(on)) ? null : on;
     if (id && !selection.has(id)) {
       selection = new Set([id]);
       renderProps();
@@ -3922,8 +3919,8 @@ ${scene(true)}
   }
 
 
-  function issuesFor(id) {
-    const list = issuesById.get(id) || [];
+  function issuesFor(...ids) {
+    const list = ids.flatMap((id) => issuesById.get(id) || []);
     if (!list.length) return null;
     return h('div', {}, h('h4', {}, 'Problems'), ...list.map((i) => h('div', { className: `issue ${i.severity}` }, i.message)));
   }
@@ -3962,31 +3959,32 @@ ${scene(true)}
       );
       return;
     }
-    if (ids.length === 1 && V.has(ids[0])) return vertexProps(V.get(ids[0]));
+    if (ids.length === 1 && V.has(ids[0]) && !isTop(V.get(ids[0]))) return vertexProps(V.get(ids[0]));
     if (ids.length === 1 && T.has(ids[0])) return transitionProps(T.get(ids[0]));
     machineProps();
   }
 
+  /** The properties of the state machine, shown when nothing or its top state is selected: its own, then its top state's. */
   function machineProps() {
+    const top = topState();
     const set = (k) => (val) => {
       model[k] = val;
       commit();
-      if (k === 'name') renderToolbarState();
     };
     propsEl.append(
       h('h3', {}, 'State Machine'),
-      textField('Name', model.name, set('name'), { check: nameCheck(model) }),
+      textField('Name', top.name, (val) => {
+        top.name = val;
+        commit();
+      }, { check: nameCheck(top) }),
       // Chosen when the machine is created.
       h('div', { className: 'field' }, h('label', {}, 'Kind'), h('div', { className: 'muted' }, model.kind === 'protocol' ? 'Protocol state machine' : 'Behavioral state machine')),
       textField('Context', model.context, set('context'), { check: CHECK.name, placeholder: 'e.g. DoorController' }),
-      // The machine's region, when it has one: it can be named (several are named in the file only).
-      ...(model.regions.length === 1 ? [textField('Region', shown(model.regions[0].name), (val) => {
-        model.regions[0].name = val;
-        commit();
-      }, { check: nameCheck(model.regions[0]), placeholder: 'no name' })] : []),
       textField('Documentation', model.documentation, set('documentation'), { multiline: true, rows: 4 }),
     );
-    const mi = issuesFor('');
+    colorFields(top, 'the state machine');
+    stateProps(top);
+    const mi = issuesFor('', top.id);
     if (mi) propsEl.append(mi);
     propsEl.append(
       h('h4', {}, 'Tips'),
@@ -4010,12 +4008,6 @@ ${scene(true)}
   }
 
   function vertexProps(v) {
-    const set = (k, parse) => (val) => {
-      const next = parse ? parse(val) : val;
-      if (next === '' || (Array.isArray(next) && !next.length)) delete v[k];
-      else v[k] = next;
-      commit();
-    };
     propsEl.append(h('h3', {}, TYPE_LABEL[v.type] || v.type));
     const group = SWAPPABLE.find((g) => g.includes(v.type));
     if (group) {
@@ -4042,12 +4034,12 @@ ${scene(true)}
         v.text = val;
         commit();
       }, { multiline: true, rows: 5 }));
-      const anchors = (v.anchors || []).map((a) => V.get(a) || T.get(a) || (a === MACHINE ? { id: MACHINE, machine: true } : null) || allRegions().find((r) => r.id === a)).filter(Boolean);
+      const anchors = (v.anchors || []).map((a) => V.get(a) || T.get(a) || allRegions().find((r) => r.id === a)).filter(Boolean);
       propsEl.append(h('h4', {}, 'Annotated elements'));
       if (!anchors.length) propsEl.append(h('div', { className: 'muted' }, 'Drag the ⊕ handle onto an element to attach this comment.'));
       for (const a of anchors) {
         propsEl.append(h('div', { className: 'row' },
-          h('span', { style: 'flex:1' }, a.machine ? 'The state machine' : a.source ? `Transition ${transitionLabel(a) || ''}` : a.type ? shown(a.name) || TYPE_LABEL[a.type] : `Region ${shown(a.name) || '(unnamed)'}`),
+          h('span', { style: 'flex:1' }, isTop(V.get(a.id)) ? 'The state machine' : a.source ? `Transition ${transitionLabel(a) || ''}` : a.type ? shown(a.name) || TYPE_LABEL[a.type] : `Region ${shown(a.name) || '(unnamed)'}`),
           h('button', { className: 'pbtn icon', title: 'Detach', onclick: () => {
             v.anchors = v.anchors.filter((x) => x !== a.id);
             commit({ props: true });
@@ -4061,7 +4053,14 @@ ${scene(true)}
         commit();
       }, { check: nameCheck(v), placeholder: isGenerated(v.name) ? 'none shown (a generated name)' : '' }));
     }
-    const what = v.type === 'comment' ? 'the comment' : shown(v.name) || 'the element';
+    colorFields(v, v.type === 'comment' ? 'the comment' : shown(v.name) || 'the element');
+    if (v.type === 'state') stateProps(v);
+    const vi = issuesFor(v.id);
+    if (vi) propsEl.append(vi);
+  }
+
+  /** The color of vertex `v`, described as `what`. */
+  function colorFields(v, what) {
     // A composite state has a color for its header and one for its regions.
     if (v.type === 'state' && (v.regions || []).length) {
       propsEl.append(colorField(v, what, null, 'Title color'), colorField(v, what, 'background', 'Background color'));
@@ -4069,112 +4068,121 @@ ${scene(true)}
       // Initial and history pseudostates take their transition's color.
       propsEl.append(colorField(v, what));
     }
+  }
 
-    if (v.type === 'state') {
-      propsEl.append(
-        textField('Stereotype', v.stereotype, set('stereotype'), { check: CHECK.name, placeholder: 'e.g. Critical' }),
-        h('h4', {}, 'Behaviors'),
-        // A protocol state machine's states have no entry, exit or do behaviors (shown when they do, to remove them).
-        ...(model.kind !== 'protocol' || v.entry ? [textField('entry /', v.entry, set('entry'), { check: CHECK.actions, placeholder: 'e.g. start(); log()', color: colorOpt(v, 'entry', 'entry') })] : []),
-        ...(model.kind !== 'protocol' || v.exit ? [textField('exit /', v.exit, set('exit'), { check: CHECK.actions, placeholder: 'e.g. stop()', color: colorOpt(v, 'exit', 'exit') })] : []),
-        ...(model.kind !== 'protocol' || v.doActivity ? [textField('do /', v.doActivity, set('doActivity'), { check: CHECK.actions, placeholder: 'e.g. poll()', color: colorOpt(v, 'doActivity', 'do') })] : []),
-        textField('Deferrable events', (v.deferrable || []).join(', '), set('deferrable'), { check: CHECK.events, placeholder: 'evA, evB', color: colorOpt(v, 'deferrable', 'the deferrable events') }),
-        textField('State invariant', v.invariant, set('invariant'), { check: CHECK.condition, placeholder: 'e.g. isRunning() && !isFaulty()', color: colorOpt(v, 'invariant', 'the state invariant') }),
-      );
+  /** The properties of state `v`: its behaviors, submachine (none for the top state), regions and internal transitions. */
+  function stateProps(v) {
+    const set = (k) => (val) => {
+      if (val === '' || (Array.isArray(val) && !val.length)) delete v[k];
+      else v[k] = val;
+      commit();
+    };
+    propsEl.append(
+      textField('Stereotype', v.stereotype, set('stereotype'), { check: CHECK.name, placeholder: 'e.g. Critical' }),
+      h('h4', {}, 'Behaviors'),
+      // A protocol state machine's states have no entry, exit or do behaviors (shown when they do, to remove them).
+      ...(model.kind !== 'protocol' || v.entry ? [textField('entry /', v.entry, set('entry'), { check: CHECK.actions, placeholder: 'e.g. start(); log()', color: colorOpt(v, 'entry', 'entry') })] : []),
+      ...(model.kind !== 'protocol' || v.exit ? [textField('exit /', v.exit, set('exit'), { check: CHECK.actions, placeholder: 'e.g. stop()', color: colorOpt(v, 'exit', 'exit') })] : []),
+      ...(model.kind !== 'protocol' || v.doActivity ? [textField('do /', v.doActivity, set('doActivity'), { check: CHECK.actions, placeholder: 'e.g. poll()', color: colorOpt(v, 'doActivity', 'do') })] : []),
+      textField('Deferrable events', (v.deferrable || []).join(', '), set('deferrable'), { check: CHECK.events, placeholder: 'evA, evB', color: colorOpt(v, 'deferrable', 'the deferrable events') }),
+      textField('State invariant', v.invariant, set('invariant'), { check: CHECK.condition, placeholder: 'e.g. isRunning() && !isFaulty()', color: colorOpt(v, 'invariant', 'the state invariant') }),
+    );
 
-      propsEl.append(h('h4', {}, 'Submachine'));
-      const current = v.submachine || '';
-      // Only what the file can hold: a state with regions or its own entry and exit points isn't offered a submachine,
-      // and a submachine state with connection point references isn't offered none.
-      const points = model.vertices.filter((p) => p.parent === v.id);
-      const canBeSub = !(v.regions || []).length && points.every((p) => p.type === 'connectionPointRef');
-      const canBePlain = !points.some((p) => p.type === 'connectionPointRef');
-      const options = [];
-      if (!current || canBePlain) options.push(['', '(none: not a submachine state)']);
-      if (current || canBeSub) options.push(...machines.map((m) => [m.href, `${m.name} (${m.file})`]));
-      if (current && !machines.some((m) => m.href === current)) options.push([current, `${machineLabel(current)} (not found)`]);
-      propsEl.append(selectField('Referenced state machine', current, options, (val) => {
-        if (val) v.submachine = val;
-        else delete v.submachine;
-        commit({ props: true });
-      }));
-      if (!current && !canBeSub && machines.length) {
-        propsEl.append(h('div', { className: 'muted field' }, 'Remove its regions and its entry and exit points to make it a submachine state.'));
-      }
-      if (current && !canBePlain) {
-        propsEl.append(h('div', { className: 'muted field' }, 'Remove its connection point references to make it a plain state.'));
-      }
-      if (!machines.length && !current) {
-        propsEl.append(h('div', { className: 'muted field' }, 'No other state machine (.fsm) was found in the workspace.'));
-      }
-      if (v.submachine) {
-        propsEl.append(h('button', { className: 'pbtn', onclick: () => vscode.postMessage({ type: 'openSubmachine', href: v.submachine }) }, `Open ${machineLabel(v.submachine)}`));
-        submachineRefsSection(v);
-      }
+    if (!isTop(v)) submachineProps(v);
 
-      if (!v.submachine) {
-        propsEl.append(h('h4', {}, (v.regions || []).length > 1 ? 'Orthogonal regions' : 'Regions'));
-        (v.regions || []).forEach((r, i) => {
-          const input = h('input', { type: 'text', placeholder: v.regions.length > 1 ? `Region ${i + 1}` : 'no name' });
-          input.value = shown(r.name);
-          input.addEventListener('change', () => {
-            const ok = nameCheck(r)(input.value);
-            if (!ok.ok) {
-              toast(ok.error);
-              input.value = shown(r.name);
-              return;
-            }
-            r.name = ok.value;
-            commit();
-          });
-          input.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') input.blur();
-          });
-          propsEl.append(h('div', { className: 'row field' }, input,
-            h('button', { className: 'pbtn icon', title: 'Remove region and its contents', onclick: () => removeRegion(v, r.id) }, '✕')));
-        });
-        propsEl.append(h('button', { className: 'pbtn', onclick: () => addRegion(v) }, '+ Add region'));
-        if ((v.regions || []).length > 1) {
-          propsEl.append(selectField('Region layout', v.regionLayout || 'vertical', [['vertical', 'Stacked (top to bottom)'], ['horizontal', 'Side by side']], (val) => {
-            if (val === (v.regionLayout || 'vertical')) return;
-            setRegionLayout(v, val);
-            commit();
-          }));
-        }
-      }
-
-      const internal = model.transitions.filter((t) => t.kind === 'internal' && t.source === v.id && t.target === v.id);
-      propsEl.append(h('h4', {}, 'Internal transitions'));
-      for (const t of internal) {
-        const input = h('input', { type: 'text' });
-        input.value = transitionLabel(t);
-        input.addEventListener('change', async () => {
-          const r = await labelChange(t, input.value);
-          input.classList.toggle('invalid', !!r.error);
-          input.title = r.error || '';
-          if (r.error) toast(r.error);
-          else if (model.transitions.includes(t)) {
-            r.apply(t);
-            input.value = transitionLabel(t);
-            commit();
+    if (!v.submachine) {
+      propsEl.append(h('h4', {}, (v.regions || []).length > 1 ? 'Orthogonal regions' : 'Regions'));
+      (v.regions || []).forEach((r, i) => {
+        const input = h('input', { type: 'text', placeholder: v.regions.length > 1 ? `Region ${i + 1}` : 'no name' });
+        input.value = shown(r.name);
+        input.addEventListener('change', () => {
+          const ok = nameCheck(r)(input.value);
+          if (!ok.ok) {
+            toast(ok.error);
+            input.value = shown(r.name);
+            return;
           }
+          r.name = ok.value;
+          commit();
         });
-        const ic = colorOpt(t, null, 'the internal transition');
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') input.blur();
+        });
         propsEl.append(h('div', { className: 'row field' }, input,
-          colorButton(ic.value, ic.onChange, `Color of ${transitionLabel(t) || 'the internal transition'}`),
-          h('button', { className: 'pbtn icon', title: 'Remove', onclick: () => {
-            model.transitions = model.transitions.filter((x) => x !== t);
-            commit({ props: true });
-          } }, '✕')));
+          // The top state keeps a region: it is always composite.
+          ...(isTop(v) && v.regions.length === 1 ? [] : [h('button', { className: 'pbtn icon', title: 'Remove region and its contents', onclick: () => removeRegion(v, r.id) }, '✕')])));
+      });
+      propsEl.append(h('button', { className: 'pbtn', onclick: () => addRegion(v) }, '+ Add region'));
+      if ((v.regions || []).length > 1) {
+        propsEl.append(selectField('Region layout', v.regionLayout || 'vertical', [['vertical', 'Stacked (top to bottom)'], ['horizontal', 'Side by side']], (val) => {
+          if (val === (v.regionLayout || 'vertical')) return;
+          setRegionLayout(v, val);
+          commit();
+        }));
       }
-      propsEl.append(h('button', { className: 'pbtn', onclick: () => {
-        model.transitions.push({ id: uid('t'), source: v.id, target: v.id, kind: 'internal', triggers: ['event'], guard: '', action: 'action()' });
-        commit({ props: true });
-      } }, '+ Add internal transition'));
     }
 
-    const vi = issuesFor(v.id);
-    if (vi) propsEl.append(vi);
+    const internal = model.transitions.filter((t) => t.kind === 'internal' && t.source === v.id && t.target === v.id);
+    propsEl.append(h('h4', {}, 'Internal transitions'));
+    for (const t of internal) {
+      const input = h('input', { type: 'text' });
+      input.value = transitionLabel(t);
+      input.addEventListener('change', async () => {
+        const r = await labelChange(t, input.value);
+        input.classList.toggle('invalid', !!r.error);
+        input.title = r.error || '';
+        if (r.error) toast(r.error);
+        else if (model.transitions.includes(t)) {
+          r.apply(t);
+          input.value = transitionLabel(t);
+          commit();
+        }
+      });
+      const ic = colorOpt(t, null, 'the internal transition');
+      propsEl.append(h('div', { className: 'row field' }, input,
+        colorButton(ic.value, ic.onChange, `Color of ${transitionLabel(t) || 'the internal transition'}`),
+        h('button', { className: 'pbtn icon', title: 'Remove', onclick: () => {
+          model.transitions = model.transitions.filter((x) => x !== t);
+          commit({ props: true });
+        } }, '✕')));
+    }
+    propsEl.append(h('button', { className: 'pbtn', onclick: () => {
+      model.transitions.push({ id: uid('t'), source: v.id, target: v.id, kind: 'internal', triggers: ['event'], guard: '', action: 'action()' });
+      commit({ props: true });
+    } }, '+ Add internal transition'));
+  }
+
+  /** The submachine of state `v`, and its connection point references. */
+  function submachineProps(v) {
+    propsEl.append(h('h4', {}, 'Submachine'));
+    const current = v.submachine || '';
+    // Only what the file can hold: a state with regions or its own entry and exit points isn't offered a submachine,
+    // and a submachine state with connection point references isn't offered none.
+    const points = model.vertices.filter((p) => p.parent === v.id);
+    const canBeSub = !(v.regions || []).length && points.every((p) => p.type === 'connectionPointRef');
+    const canBePlain = !points.some((p) => p.type === 'connectionPointRef');
+    const options = [];
+    if (!current || canBePlain) options.push(['', '(none: not a submachine state)']);
+    if (current || canBeSub) options.push(...machines.map((m) => [m.href, `${m.name} (${m.file})`]));
+    if (current && !machines.some((m) => m.href === current)) options.push([current, `${machineLabel(current)} (not found)`]);
+    propsEl.append(selectField('Referenced state machine', current, options, (val) => {
+      if (val) v.submachine = val;
+      else delete v.submachine;
+      commit({ props: true });
+    }));
+    if (!current && !canBeSub && machines.length) {
+      propsEl.append(h('div', { className: 'muted field' }, 'Remove its regions and its entry and exit points to make it a submachine state.'));
+    }
+    if (current && !canBePlain) {
+      propsEl.append(h('div', { className: 'muted field' }, 'Remove its connection point references to make it a plain state.'));
+    }
+    if (!machines.length && !current) {
+      propsEl.append(h('div', { className: 'muted field' }, 'No other state machine (.fsm) was found in the workspace.'));
+    }
+    if (v.submachine) {
+      propsEl.append(h('button', { className: 'pbtn', onclick: () => vscode.postMessage({ type: 'openSubmachine', href: v.submachine }) }, `Open ${machineLabel(v.submachine)}`));
+      submachineRefsSection(v);
+    }
   }
 
   function refProps(v) {
@@ -4202,7 +4210,7 @@ ${scene(true)}
           ? 'Looking up the submachine…'
           : !info.found
             ? `${machine} was not found, so its points cannot be listed.`
-            : `${machine} has no entry or exit points at its top level.`;
+            : `${machine} has no entry or exit points.`;
       if (why) propsEl.append(h('div', { className: 'muted field' }, why));
       propsEl.append(
         textField('Referenced point name', v.ref, (val) => {
@@ -4233,7 +4241,7 @@ ${scene(true)}
     }
     propsEl.append(h('div', { className: 'muted field' }, `From ${info.file}`));
     if (!info.points.length) {
-      propsEl.append(h('div', { className: 'muted' }, `${machineLabel(v.submachine)} has no entry or exit points. Add them in that machine by placing entry/exit points on empty canvas.`));
+      propsEl.append(h('div', { className: 'muted' }, `${machineLabel(v.submachine)} has no entry or exit points. Add them in that machine, on the border of its top state.`));
       return;
     }
     const refs = refsOf(v);
@@ -4478,7 +4486,7 @@ ${scene(true)}
     if (tool && !toolAllowed(tool)) setTool(null);
     if (zoomLabel) zoomLabel.textContent = `${Math.round(view.zoom * 100)}%`;
     // UML 14.4.4.1: the keyword «protocol» next to a protocol state machine's name.
-    if (titleLabel && model) titleLabel.textContent = `${model.name || 'State machine'}${model.kind === 'protocol' ? ' «protocol»' : ''}`;
+    if (titleLabel && model) titleLabel.textContent = `${topState().name || 'State machine'}${model.kind === 'protocol' ? ' «protocol»' : ''}`;
   }
 
   function renderStatus() {

@@ -9,6 +9,8 @@
  *   as above, since the new machine has one region. Its own entry/exit points become the new machine's,
  *   and connection point references with the same ids take their place on its border.
  *
+ * The new machine's top state holds what moved, with the machine's points on its border.
+ *
  * A transition crossing the boundary is split at a connection point, keeping its trigger, guard and action
  * on its source's side: an incoming one goes to an entry point reference on the submachine state, then from
  * the new machine's entry point to its target; an outgoing one goes to an exit point of the new machine,
@@ -76,6 +78,7 @@ export function extractSubmachine(model: FsmModel, selected: string[], name: str
   const roots = extractedRoots(m, selected);
   const label = (v: Vertex | undefined) => (v?.name ? `'${v.name}'` : `the ${v?.type ?? 'element'}`);
 
+  if (roots.some((v) => !v.parent)) throw new ExtractError("The machine's top state can't be extracted: it is the state machine.");
   if (!roots.some((v) => v.type !== 'comment')) throw new ExtractError('Select the states and pseudostates to extract.');
   const border = roots.find((v) => isBorderVertex(v, ix.vertices));
   if (border) {
@@ -160,13 +163,16 @@ export function extractSubmachine(model: FsmModel, selected: string[], name: str
     };
   }
 
-  // Layout of the new machine: its contents from (120, 60), entry points on the left, exit points on the right.
+  // The new machine's top state, sized below.
+  const top: Vertex = { id: fresh(machineIds, 'v'), type: 'state', name, parent: '', x: 0, y: 0, w: 0, h: 0, regions: [region] };
+
+  // Layout of the new machine: its contents from (120, 60), entry points on the left border, exit points on the right.
   const content = m.vertices.filter((v) => isIn(v.id) && !ownPoints.has(v.id));
   const box = content.length ? unionBox(content) : { x: 0, y: 0, w: 0, h: 0 };
   const dx = 120 - box.x;
   const dy = 60 - box.y;
 
-  const machineVertices: Vertex[] = [];
+  const machineVertices: Vertex[] = [top];
   const machineTransitions: Transition[] = [];
   const parentVertices: Vertex[] = [];
   const parentTransitions: Transition[] = [];
@@ -211,7 +217,7 @@ export function extractSubmachine(model: FsmModel, selected: string[], name: str
     const ref: Vertex = { ...reference(p.id, state.id, p.id, kind), x: p.x, y: p.y, w: p.w, h: p.h };
     if (p.color) ref.color = p.color;
     parentVertices.push(ref);
-    const point: Vertex = { ...p, parent: region.id, name: pointName(p.name || (kind === 'entry' ? 'in' : 'out')) };
+    const point: Vertex = { ...p, parent: top.id, name: pointName(p.name || (kind === 'entry' ? 'in' : 'out')) };
     delete point.group;
     (kind === 'entry' ? entries : exits).push(point);
   }
@@ -250,7 +256,7 @@ export function extractSubmachine(model: FsmModel, selected: string[], name: str
       }
       let refId = entryRefFor.get(t.target);
       if (!refId) {
-        const entry = point(fresh(machineIds, 'v'), 'entryPoint', pointName(`to${targetName(ix.vertices.get(t.target))}`), region.id);
+        const entry = point(fresh(machineIds, 'v'), 'entryPoint', pointName(`to${targetName(ix.vertices.get(t.target))}`), top.id);
         entries.push(entry);
         // UML: a transition leaving an entry point is local.
         machineTransitions.push(plain(fresh(machineIds, 't'), entry.id, t.target, 'local'));
@@ -263,7 +269,7 @@ export function extractSubmachine(model: FsmModel, selected: string[], name: str
     } else {
       let exitId = exitFor.get(t.target);
       if (!exitId) {
-        const exit = point(fresh(machineIds, 'v'), 'exitPoint', pointName(`to${targetName(ix.vertices.get(t.target))}`), region.id);
+        const exit = point(fresh(machineIds, 'v'), 'exitPoint', pointName(`to${targetName(ix.vertices.get(t.target))}`), top.id);
         exits.push(exit);
         const ref = reference(fresh(parentIds, 'v'), state.id, exit.id, 'exit');
         exitRefs.push(ref);
@@ -284,8 +290,10 @@ export function extractSubmachine(model: FsmModel, selected: string[], name: str
     const v = machineVertices.find((x) => x.id === linked);
     return v ? v.y + v.h / 2 : 60;
   };
-  placeColumn(entries, 40, besideOf);
-  placeColumn(exits, contentRight + 60, besideOf);
+  top.w = contentRight + 120;
+  placeColumn(entries, -POINT / 2, besideOf);
+  placeColumn(exits, top.w - POINT / 2, besideOf);
+  top.h = Math.max(60 + box.h + 40, ...[...entries, ...exits].map((p) => p.y + p.h + 20));
   machineVertices.push(...entries, ...exits);
 
   // References on the submachine state's border, in the order of their points: entries on the left, exits on the right.
@@ -332,10 +340,8 @@ export function extractSubmachine(model: FsmModel, selected: string[], name: str
   const parent: FsmModel = { ...m, vertices: parentVertices, transitions: parentTransitions };
   const machine: FsmModel = {
     version: 1,
-    name,
     kind: m.kind,
     documentation: '',
-    regions: [region],
     vertices: machineVertices,
     transitions: machineTransitions,
   };
@@ -371,7 +377,7 @@ const reference = (id: string, parent: string, ref: string, pointKind: 'entry' |
 const plain = (id: string, source: string, target: string, kind: Transition['kind'] = 'external'): Transition => ({ id, source, target, kind, triggers: [], guard: '', action: '' });
 
 function allRegionIds(m: FsmModel): string[] {
-  return [...m.regions.map((r) => r.id), ...m.vertices.flatMap((v) => (v.regions ?? []).map((r) => r.id))];
+  return m.vertices.flatMap((v) => (v.regions ?? []).map((r) => r.id));
 }
 
 function unionBox(vs: Vertex[]) {

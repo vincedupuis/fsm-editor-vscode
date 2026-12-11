@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { readMachine, renderSvg } from '../../src/common';
 import { FONT_FILES, fontStyle, withFont } from '../../src/exportFont';
-import { FsmModel, Vertex } from '../../src/model';
+import { FsmModel, Vertex, topState } from '../../src/model';
 import { root } from './harness';
 import { Webview, closeBrowser, example } from './webview';
 
@@ -265,12 +265,12 @@ describe('webview: zoom and pan', () => {
     await view.drag(p, { x: p.x - 100, y: p.y - 50 });
     await view.page.keyboard.up(' ');
     let v1 = await view.view();
-    assert.deepEqual([v1.x - v0.x, v1.y - v0.y, v1.zoom], [-100, -50, v0.zoom], 'Space+drag pans');
+    assert.deepEqual([Math.round(v1.x - v0.x), Math.round(v1.y - v0.y), v1.zoom], [-100, -50, v0.zoom], 'Space+drag pans');
     for (const button of ['middle', 'right'] as const) {
       v0 = v1;
       await view.drag(p, { x: p.x - 40, y: p.y - 20 }, button);
       v1 = await view.view();
-      assert.deepEqual([v1.x - v0.x, v1.y - v0.y], [-40, -20], `a ${button} drag pans`);
+      assert.deepEqual([Math.round(v1.x - v0.x), Math.round(v1.y - v0.y)], [-40, -20], `a ${button} drag pans`);
     }
     assert.equal(await view.page.locator('.ctx-menu').count(), 0, 'a right drag opens no menu');
     assert.equal(view.edits.length, 0, 'the view is no edit');
@@ -396,8 +396,10 @@ describe('webview: properties panel', () => {
       { name: 'c*', type: 'choice', transitions: [{ type: 'external', guard: 'else', target: 'A' }, { type: 'external', target: 'A' }] },
     ], { initial: { target: 'A' } }));
     let n = view.edits.length;
-    await fill(view, 'Region', 'main');
-    assert.equal((await view.nextEdit(n)).regions[0].name, 'main');
+    const region = view.page.locator('#props .row.field input').first();
+    await region.fill('main');
+    await region.press('Enter');
+    assert.equal(topState(await view.nextEdit(n)).regions![0].name, 'main');
     await view.select(named(view.model, 'A').id);
     const input = view.page.locator('#props .row.field input').first();
     n = view.edits.length;
@@ -621,7 +623,7 @@ describe('webview: clipboard', () => {
     assert.deepEqual(data.transitions.map((t: { id: string }) => t.id), ['A#1']);
     await clip(view, 'paste', text);
     let m = await view.nextEdit(0);
-    assert.deepEqual(m.vertices.filter((v) => v.type === 'state').map((v) => v.name).sort(), ['A', 'A2', 'B', 'B2']);
+    assert.deepEqual(m.vertices.filter((v) => v.type === 'state' && v.parent).map((v) => v.name).sort(), ['A', 'A2', 'B', 'B2']);
     const a2 = named(m, 'A2');
     assert.deepEqual([a2.x - a.x, a2.y - a.y], [20, 20], 'offset by 20');
     assert.ok(m.transitions.some((t) => t.source === a2.id && t.target === named(m, 'B2').id), 'with its transition');

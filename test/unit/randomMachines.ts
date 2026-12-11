@@ -5,10 +5,10 @@
  * themselves), with composite states of up to three regions, pseudostates of every kind, forks and joins into some or
  * all regions at any depth, guards, effects, several triggers, deferred events, time events of several durations, do
  * activities (on submachine states too) and local transitions, and exit points and exit references going back into
- * their own state.
+ * their own state. The machine's top state sometimes has what any composite state can have.
  * Many break the validator's rules: the tests keep the ones it accepts.
  */
-import { FsmModel } from '../../src/model';
+import { FsmModel, machineName } from '../../src/model';
 import { ModelBuilder } from './harness';
 
 export const EVENTS = ['e0', 'e1', 'e2', 'e3'];
@@ -253,7 +253,55 @@ export function machine(r: Random, name: string, o: Options): FsmModel {
       }
     }
   }
+
+  // The machine's top state, sometimes with what any composite state can have.
+  if (r.chance(0.5)) topState(b, o, r, allStates, root.states, { effect, guard });
   return b.model;
+}
+
+/** Gives the machine's top state a second region, behaviors, and transitions: its own, and some into it. */
+function topState(
+  b: ModelBuilder,
+  o: Options,
+  r: Random,
+  states: string[],
+  direct: string[],
+  make: { effect: (p: number) => Record<string, unknown>; guard: () => Record<string, unknown> },
+): void {
+  const { top } = b;
+  if (r.chance(0.3)) {
+    top.regions = [{ id: 'r_root', name: 'one' }, { id: 'r_two', name: 'two' }];
+    const behaviors = () => (o.protocol ? {} : { entry: `${r.pick(ACTIONS)}()`, exit: `${r.pick(ACTIONS)}()` });
+    b.state('U1', 'r_two', behaviors());
+    b.state('U2', 'r_two', behaviors());
+    b.init('U1', 'r_two');
+    b.t('U1', 'U2', { triggers: [r.pick(EVENTS)], ...make.effect(0.5) });
+    b.t('U2', 'U1', { triggers: [r.pick(EVENTS)] });
+    if (r.chance(0.4)) b.t('U2', b.vertex('final', 'r_two'), { triggers: [r.pick(EVENTS)] });
+  }
+  if (!o.protocol) {
+    if (r.chance(0.4)) top.entry = `${r.pick(ACTIONS)}()`;
+    if (r.chance(0.4)) top.exit = `${r.pick(ACTIONS)}()`;
+    if (o.activities && r.chance(0.2)) top.doActivity = `${r.pick(ACTIVITIES)}()`;
+  } else if (r.chance(0.3)) top.invariant = `${r.pick(CONDITIONS)}()`;
+  if (r.chance(0.15)) top.deferrable = [r.pick(EVENTS)];
+  /** A transition of the top state, or (from a state inside) into it. */
+  const own = (target: string, kind: 'external' | 'local' | 'internal', source = top.id) => {
+    const trigger = r.pick([...EVENTS, ...EVENTS, r.pick(TIMES), 'all', '']);
+    b.t(source, target, { kind, triggers: trigger ? [trigger] : [], ...(r.chance(0.3) ? make.guard() : {}), ...make.effect(0.4) });
+  };
+  if (r.chance(0.3)) own(top.id, 'internal');
+  if (r.chance(0.3)) own(top.id, 'external');
+  if (r.chance(0.2)) own(top.id, 'local');
+  if (r.chance(0.3)) own(r.pick(states), r.chance(0.5) ? 'local' : 'external');
+  if (r.chance(0.2)) own(top.id, 'external', r.pick(states));
+  const points = b.model.vertices.filter((v) => v.parent === top.id);
+  for (const p of points) if (r.chance(0.3)) own(p.id, p.type === 'exitPoint' && r.chance(0.5) ? 'local' : 'external');
+  if (!o.protocol && r.chance(0.2)) {
+    const history = b.vertex(r.chance(0.5) ? 'shallowHistory' : 'deepHistory');
+    if (r.chance(0.5)) b.t(history, r.pick(direct));
+    own(history, r.chance(0.5) ? 'local' : 'external');
+  }
 }
 
 /**
@@ -268,8 +316,8 @@ export function machines(seed: number): FsmModel[] {
   const kind = (user: boolean) => (r.chance(0.25) ? !user : user);
   const subProtocol = kind(protocol);
   const inner = r.chance(0.35) ? machine(r, `Inner${seed}`, { protocol: kind(subProtocol), depth: 1, activities: true, points: true }) : undefined;
-  const sub = machine(r, `Sub${seed}`, { protocol: subProtocol, depth: 1, activities: true, points: true, submachine: inner?.name });
-  return [machine(r, `Fuzz${seed}`, { protocol, depth: 2, activities: true, points, submachine: sub.name }), sub, ...(inner ? [inner] : [])];
+  const sub = machine(r, `Sub${seed}`, { protocol: subProtocol, depth: 1, activities: true, points: true, submachine: inner && machineName(inner) });
+  return [machine(r, `Fuzz${seed}`, { protocol, depth: 2, activities: true, points, submachine: machineName(sub) }), sub, ...(inner ? [inner] : [])];
 }
 
 /** The machines main uses as submachines, at every depth, main first. */
@@ -277,7 +325,7 @@ export function usedBy(models: FsmModel[]): FsmModel[] {
   const out = [models[0]];
   for (let i = 0; i < out.length; i++)
     for (const v of out[i].vertices) {
-      const sub = models.find((x) => v.submachine === `${x.name}.fsm`);
+      const sub = models.find((x) => v.submachine === `${machineName(x)}.fsm`);
       if (sub && !out.includes(sub)) out.push(sub);
     }
   return out;
@@ -294,7 +342,7 @@ export function activitiesOf(models: FsmModel[]): string[] {
   const walk = (x: FsmModel, prefix: string, seen: FsmModel[]): string[] => [
     ...own(x).map((a) => prefix + a),
     ...x.vertices.flatMap((v) => {
-      const sub = models.find((m) => v.submachine === `${m.name}.fsm`);
+      const sub = models.find((m) => v.submachine === `${machineName(m)}.fsm`);
       return sub && !seen.includes(sub) ? walk(sub, `${prefix}${v.name}.`, [...seen, sub]) : [];
     }),
   ];

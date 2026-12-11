@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { FsmModel } from '../../src/model';
+import { FsmModel, machineName } from '../../src/model';
 import { Case, build, generateSml, play, toolchain } from './cpp';
 import { ModelBuilder, root } from './harness';
-import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, localSelf, loopback, mixed, nestedLeave, ordered, ownBorder, picker, restart, shared, sharer, underneath, waits } from './semanticsMachines';
+import { acts, alone, brief, chooser, clash, contract, halter, halts, hop, inner, localSelf, loopback, mixed, nestedLeave, ordered, ownBorder, picker, restart, shared, sharer, topped, toppedHost, underneath, waits } from './semanticsMachines';
 
 const example = (name: string) => readFileSync(join(root, 'examples', name), 'utf8');
 
@@ -968,7 +968,7 @@ const cases: Record<string, Case> = {
   examples: { machines: { 'MediaPlayer.fsm': example('MediaPlayer.fsm'), 'Order.fsm': example('Order.fsm'), 'Payment.fsm': example('Payment.fsm') } },
   features: {
     machines: Object.fromEntries(
-      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), leaveOwn(), forkOut(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath(), sharer(), nestedLeave(), localSelf(1), ownBorder()].map((m) => [`${m.name}.fsm`, m]),
+      [forks(), priority(), defer(), deferCompletion(), junctions(), local(), history('shallowHistory'), history('deepHistory'), points(), nested(), self(), term(), work(), door(), keywords(), hops(), leaveOwn(), forkOut(), composite(), sub(), host(), orthoTerm(), entryMachine(), clocked(), clockHost(), traced(), both(), stateTests(), noElse(), any(), guards('choice'), guards('junction'), conflict(), regionsLeaving(), completions(), queue(), deferred(), enclosing(), regionOrder(), reversed('fork'), reversed('entryPoint'), session(), pinged(), lamp(), termAbort(), leaver(), leaveHost(), guardsFirst(), figure(), doOrder(), doInternal(), explicit(), override(), deferComposite(), historyDefault(), historyNone(), entryDefault(), twin(), twins(), allFinal(), dynamic('choice'), dynamic('junction'), group(), guardedCompletion(), discard(), internalPriority(), inState(), valve(), worker(), boss(), chief(), selects(), brief(), waits(), halter(), halts(), hop(), loopback(), restart(), shared(), inner(), alone(), contract(), acts(), mixed(), clash(), ordered(), chooser(), picker(), underneath(), sharer(), nestedLeave(), localSelf(1), ownBorder(), topped(), toppedHost()].map((m) => [`${machineName(m)}.fsm`, m]),
     ),
   },
 };
@@ -1293,6 +1293,15 @@ describe('Boost.SML: semantics', () => {
     'a junction evaluates its guards before the effects of its compound transition',
     // Evaluated when the transition is enabled, then again on the way through the junction: both before the effect.
     check('DynamicJunction', ['start', 'e e', 'take => ok,ok,act']),
+  );
+  it(
+    "the machine's top state: entered first and left last, with transitions, a deferred event and a completion of its own",
+    check('Topped', ['start', 'take => eTop,eA', 'active => A', 'e ping', 'take => pong', 'e reset', 'take => xA,xTop,anew,eTop,eA', 'e later', 'take => ', 'e next', 'take => xA,eB,late', 'e back', 'take => xB,xTop,eTop,eB', 'e again', 'take => xB,xTop,way,eTop,eB', 'e jump', 'take => xB,leap,eB', 'set more 1', 'e done', 'take => xB,more,xTop,loop,eTop,eA', 'finished => 0', 'set more 0', 'e jump', 'e done', 'take => xA,leap,eB,xB,more,xTop', 'finished => 1']),
+  );
+  it("a machine with a top state, stopped, leaves it last", check('Topped', ['start', 'clear', 'stop', 'take => xA,xTop']));
+  it(
+    "a submachine's top state is entered and left with the submachine state, and its transitions stay inside it",
+    check('ToppedHost', ['start', 'e go', 'take => eS,S.eTop,S.eA', 'e reset', 'take => S.xA,S.xTop,S.anew,S.eTop,S.eA', 'e leave', 'take => S.xA,S.xTop,xS', 'e goIn', 'take => eS,S.eTop,S.eB', 'e done', 'take => S.xB,S.more,S.xTop,xS,over', 'active => Idle']),
   );
   it('a transition leaving a composite state exits its substates from the innermost', check('Group', ['start', 'e e', 'take => xE,xD,xC,fx']));
   it('a completion transition with a false guard is not taken', check('GuardedCompletion', ['start', 'active => S']));

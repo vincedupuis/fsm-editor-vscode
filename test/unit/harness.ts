@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FsmFile, FsmIssue, FsmResponse, derivedIds, generate as generateWith, initCommon, writeMachine } from '../../src/common';
-import { FsmModel, Transition, Vertex, VertexType } from '../../src/model';
+import { FsmModel, Transition, Vertex, VertexType, machineName, topState } from '../../src/model';
 
 export const root = resolve(__dirname, '../../..');
 
@@ -60,21 +60,29 @@ const DUMP = `{% filter file(machine.name ~ ".json") %}{{ {"machine": machine, "
 
 /** The code model of a machine, as templates see it. */
 export async function codeModel(model: FsmModel): Promise<any> {
-  const { files } = await generate({ [`${model.name}.fsm`]: model }, DUMP);
+  const { files } = await generate({ [`${machineName(model)}.fsm`]: model }, DUMP);
   return JSON.parse(files[0].content);
 }
 
-/** Builds an FsmModel in code; every method returns the new element's id. */
+/** Builds an FsmModel in code, its top state (`top`) with one region, `r_root`; every method returns the new element's id. */
 export class ModelBuilder {
   readonly model: FsmModel;
   private n = 0;
 
   constructor(name: string, kind: 'behavioral' | 'protocol' = 'behavioral') {
-    this.model = { version: 1, name, kind, documentation: '', regions: [{ id: 'r_root', name: '' }], vertices: [], transitions: [] };
+    const top: Vertex = { id: 'top', type: 'state', name, parent: '', x: 0, y: 0, w: 10, h: 10, regions: [{ id: 'r_root', name: '' }] };
+    this.model = { version: 1, kind, documentation: '', vertices: [top], transitions: [] };
   }
 
+  /** The machine's top state. */
+  get top(): Vertex {
+    return topState(this.model);
+  }
+
+  /** A vertex; an entry or exit point in a region of the top state is on its border, the machine's own. */
   vertex(type: VertexType, parent = 'r_root', extra: Partial<Vertex> = {}): string {
     const id = extra.id ?? `v${++this.n}`;
+    if ((type === 'entryPoint' || type === 'exitPoint') && this.top.regions!.some((r) => r.id === parent)) parent = 'top';
     this.model.vertices.push({ id, type, name: '', parent, x: 0, y: 0, w: 10, h: 10, regions: [], ...extra });
     return id;
   }

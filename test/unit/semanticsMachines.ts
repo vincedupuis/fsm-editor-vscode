@@ -345,3 +345,41 @@ export function ownBorder(): FsmModel {
   b.t(c, off, { triggers: ['off'] });
   return b.model;
 }
+
+/**
+ * A machine whose top state has behaviors and transitions of its own: internal (ping), external to itself (reset) and
+ * to a history (back), local to a state inside (jump), a completion transition (guarded: it finishes otherwise), an
+ * event it defers (later), and a transition from inside to its entry point (again).
+ */
+export function topped(): FsmModel {
+  const b = new ModelBuilder('Topped');
+  Object.assign(b.top, { entry: 'eTop()', exit: 'xTop()', deferrable: ['later'] });
+  const a = b.state('A', 'r_root', { entry: 'eA()', exit: 'xA()' });
+  const bb = b.state('B', 'r_root', { entry: 'eB()', exit: 'xB()' });
+  const entry = b.vertex('entryPoint', 'r_root', { name: 'in' });
+  b.init(a);
+  b.t(entry, bb);
+  b.t(a, bb, { triggers: ['next'] });
+  b.t(bb, bb, { kind: 'internal', triggers: ['later'], action: 'late()' });
+  b.t(bb, entry, { triggers: ['again'], action: 'way()' });
+  b.t(bb, b.vertex('final'), { triggers: ['done'] });
+  b.t('top', 'top', { kind: 'internal', triggers: ['ping'], action: 'pong()' });
+  b.t('top', 'top', { triggers: ['reset'], action: 'anew()' });
+  b.t('top', b.vertex('shallowHistory'), { triggers: ['back'] });
+  b.t('top', bb, { kind: 'local', triggers: ['jump'], action: 'leap()' });
+  b.t('top', a, { guard: 'more()', action: 'loop()' });
+  return b.model;
+}
+
+/** A machine using Topped as a submachine, entered by default and through its entry point. */
+export function toppedHost(): FsmModel {
+  const b = new ModelBuilder('ToppedHost');
+  const idle = b.state('Idle');
+  const s = b.state('S', 'r_root', { submachine: 'Topped.fsm', entry: 'eS()', exit: 'xS()' });
+  b.init(idle);
+  b.t(idle, s, { triggers: ['go'] });
+  b.t(idle, b.vertex('connectionPointRef', s, { ref: 'in', pointKind: 'entry' }), { triggers: ['goIn'] });
+  b.t(s, idle, { triggers: ['leave'] });
+  b.t(s, idle, { action: 'over()' });
+  return b.model;
+}

@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { FsmModel } from '../../src/model';
+import { FsmModel, machineName } from '../../src/model';
 import { FakeClock, bundled, fileOf, load, run } from './harness';
 import { CONDITIONS, activitiesOf, eventsOf, hasEntry, machines, random } from './randomMachines';
 
@@ -24,8 +24,8 @@ class Stuck extends Error {}
 /** Runs the accepted machines; returns what went wrong, if anything. */
 async function drive(models: FsmModel[], seed: number): Promise<string | undefined> {
   const main = models[0];
-  const classes = await load(Object.fromEntries(models.map((m) => [`${m.name}.fsm`, m])));
-  const Machine = classes[main.name];
+  const classes = await load(Object.fromEntries(models.map((m) => [`${machineName(m)}.fsm`, m])));
+  const Machine = classes[machineName(main)];
   const r = random(seed ^ 0x5bd1e995);
   const conditions: Record<string, boolean> = {};
   const log: string[] = [];
@@ -43,13 +43,13 @@ async function drive(models: FsmModel[], seed: number): Promise<string | undefin
               {
                 get: (__, state) => {
                   const v = x.vertices.find((y) => y.name === state && y.submachine);
-                  return make(models.find((m) => v?.submachine === `${m.name}.fsm`) ?? x);
+                  return make(models.find((m) => v?.submachine === `${machineName(m)}.fsm`) ?? x);
                 },
               },
             );
           if (name === 'onConstraintViolation')
             return (kind: string, element: string) => {
-              if (x.kind === 'behavioral') log.push(`!${kind}: ${element} (${x.name})`);
+              if (x.kind === 'behavioral') log.push(`!${kind}: ${element} (${machineName(x)})`);
             };
           return () => (CONDITIONS.includes(name) ? !!conditions[name] : undefined);
         },
@@ -107,7 +107,7 @@ it('every machine the validator accepts runs without throwing, violating a const
     const files = () => models.map((m) => fileOf(m)).join('\n');
     let response;
     try {
-      response = await run(Object.fromEntries(models.map((m) => [`${m.name}.fsm`, m])), template, 'ts.jinja');
+      response = await run(Object.fromEntries(models.map((m) => [`${machineName(m)}.fsm`, m])), template, 'ts.jinja');
     } catch (e) {
       failures.push(`seed ${seed}: validating or generating threw: ${(e as Error).message}\n${files()}`);
       continue;

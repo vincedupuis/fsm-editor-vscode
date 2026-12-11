@@ -91,9 +91,9 @@ export const CASES: { name: string; machine: string; steps: Step[] }[] = [
   },
   {
     name: 'waypoints', machine: 'MediaPlayer', steps: [
-      { op: 'waypoint', transition: 'Off#2', x: 175, y: 200 },
+      { op: 'waypoint', transition: 'Off#2', x: 178, y: 200 },
       { op: 'unwaypoint', transition: 'Paused#4', index: 0 },
-      { op: 'waypoint', transition: 'HD#1', x: 945, y: 275 },
+      { op: 'waypoint', transition: 'HD#1', x: 947, y: 277 },
     ],
   },
   {
@@ -160,6 +160,33 @@ export const CASES: { name: string; machine: string; steps: Step[] }[] = [
       { op: 'connect', source: 'C', target: 'C' },
       { op: 'kind', transition: 'C#4', kind: 'local' },
       { op: 'waypoint', transition: 'C#4', x: 233, y: 236 },
+    ],
+  },
+  {
+    // The machine's top state: its points, a state added outside of it (it grows), transitions from, to and on it.
+    name: 'top', machine: 'MediaPlayer', steps: [
+      { op: 'create', tool: 'entryPoint', x: 3, y: 150 },
+      { op: 'create', tool: 'exitPoint', x: 1200, y: 203 },
+      { op: 'create', tool: 'state', x: -200, y: 200 },
+      { op: 'connect', source: 'MediaPlayer', target: 'Off' },
+      { op: 'connect', source: 'Fault', target: 'MediaPlayer' },
+      { op: 'connect', source: 'Fault', target: 'MediaPlayer.out' },
+      { op: 'connect', source: 'MediaPlayer', target: 'MediaPlayer.in' },
+      { op: 'kind', transition: 'MediaPlayer#1', kind: 'local' },
+      { op: 'select', ids: ['MediaPlayer'] }, { op: 'resize', corner: 'nw', dx: -33, dy: -21 },
+      { op: 'internal', state: 'MediaPlayer' },
+      { op: 'color', id: 'MediaPlayer', color: '#0090ff' },
+    ],
+  },
+  {
+    // Its regions, its move, and what it isn't: deleted, or duplicated.
+    name: 'top-regions', machine: 'MediaPlayer', steps: [
+      { op: 'addRegion', state: 'MediaPlayer' },
+      { op: 'layout', state: 'MediaPlayer', layout: 'horizontal' },
+      { op: 'divider', state: 'MediaPlayer', index: 0, delta: 42 },
+      { op: 'select', ids: ['MediaPlayer'] }, { op: 'move', dx: 31, dy: -18 },
+      { op: 'select', ids: ['MediaPlayer', 'Off'] }, { op: 'delete' },
+      { op: 'select', ids: ['MediaPlayer', 'Fault'] }, { op: 'duplicate' },
     ],
   },
 ];

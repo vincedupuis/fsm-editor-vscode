@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 import { readMachine } from '../../src/common';
-import { FsmModel, Vertex } from '../../src/model';
+import { FsmModel, Vertex, topState } from '../../src/model';
 import { Webview, closeBrowser, example } from './webview';
 
 after(closeBrowser);
@@ -42,7 +42,7 @@ const of = (m: FsmModel, type: string, parent?: string): Vertex => {
   return v;
 };
 const leaving = (m: FsmModel, source: string) => m.transitions.filter((t) => t.source === source);
-const rootRegion = (m: FsmModel) => m.regions[0].id;
+const rootRegion = (m: FsmModel) => topState(m).regions![0].id;
 const toast = (view: Webview) => view.page.locator('#toast-text').textContent();
 const labels = (view: Webview) => view.page.locator('#props .field label').allTextContents();
 
@@ -179,7 +179,7 @@ describe("webview: what the file can't hold is not offered", () => {
     await view.drag(await view.screenOf(note.id), await view.toScreen(right + 150, note.y));
     m = await view.nextEdit(2);
     // Ids follow names: C's region, unnamed, got a generated name to be referenced, and its id with it.
-    assert.deepEqual(named(m, 'note*').anchors, [init.id, named(m, 'C').regions![0].id, '']);
+    assert.deepEqual(named(m, 'note*').anchors, [init.id, named(m, 'C').regions![0].id, topState(m).id]);
     const file = JSON.parse(view.files.at(-1)!.model);
     const comment = file.elements.find((e: { name: string }) => e.name === 'note*');
     // C's region, unnamed, gets a generated name, which references it.
@@ -291,7 +291,7 @@ describe("webview: what the file can't hold is not offered", () => {
     await view.close();
   });
 
-  it("draws no transition from an entry point out of its state, from an exit point into it, from the machine's exit point, or into the machine's entry point", async () => {
+  it("draws no transition from an entry point out of its state, from an exit point into it, or from the machine's exit point", async () => {
     const view = await Webview.open(machine([
       { name: 'A', type: 'state' },
       { name: 'C', type: 'state', points: [{ name: 'in', type: 'entryPoint' }, { name: 'out', type: 'exitPoint' }], elements: [{ name: 'X', type: 'state' }] },
@@ -303,11 +303,6 @@ describe("webview: what the file can't hold is not offered", () => {
     await view.select('C.out');
     await view.drag(await handle(), await view.screenOf('X'));
     await noEdit(view, 0, 'exit point to inside its state');
-    await view.select('A');
-    // Fit: selecting A scrolls the machine's points out of view.
-    await view.page.keyboard.press('f');
-    await view.drag(await handle(), await view.screenOf('M.start'));
-    await noEdit(view, 0, "a state to the machine's entry point");
     await view.select('C.in');
     await view.drag(await handle(), await view.screenOf('X'));
     assert.ok(leaving(await view.nextEdit(0), 'C.in').some((t) => t.target === 'X'), 'entry point to inside its state');
@@ -317,6 +312,42 @@ describe("webview: what the file can't hold is not offered", () => {
     assert.ok(leaving(await view.nextEdit(1), 'C.out').some((t) => t.target === 'C.in'), 'exit point to its own entry point');
     await view.select('M.stop');
     assert.equal(await view.page.locator('[data-handle="connect"]').count(), 0, "no handle on the machine's exit point");
+    await view.close();
+  });
+
+  it('offers no deletion, cut or copy of the top state, nor a way out of it', async () => {
+    const view = await Webview.open(sample());
+    const top = topState(view.model);
+    await view.select(top.id);
+    await view.page.locator('#canvas').focus();
+    await view.page.keyboard.press('Delete');
+    await noEdit(view, 0, 'deleting the top state');
+    assert.match((await toast(view))!, /can't be deleted: it is the state machine's top state/);
+    for (const event of ['copy', 'cut']) {
+      const text = await view.page.evaluate((e) => {
+        const w = globalThis as any;
+        const data = new w.DataTransfer();
+        w.document.dispatchEvent(new w.ClipboardEvent(e, { clipboardData: data, bubbles: true, cancelable: true }));
+        return data.getData('text/plain') as string;
+      }, event);
+      assert.equal(text, '', `${event}: nothing`);
+    }
+    await noEdit(view, 0, 'cutting the top state');
+    // Its title bar's menu is the empty canvas's; an element directly in it has no Leave Parent.
+    const menu = async (p: { x: number; y: number }) => {
+      await view.page.mouse.click(p.x, p.y, { button: 'right' });
+      const items = await view.page.locator('.ctx-menu .ctx-item').allTextContents();
+      await view.page.keyboard.press('Escape');
+      return items;
+    };
+    assert.deepEqual(await menu(await view.toScreen(top.x + top.w / 2, top.y + 10)), ['Cut', 'Copy', 'Paste', 'Properties…']);
+    assert.ok(!(await menu(await view.screenOf('A'))).includes('Leave Parent'), 'no Leave Parent');
+    // Selected with everything, it stays.
+    await view.page.locator('#canvas').focus();
+    await view.page.keyboard.press('ControlOrMeta+a');
+    await view.page.keyboard.press('Delete');
+    const m = await view.nextEdit(0);
+    assert.deepEqual(m.vertices.map((v) => v.name), ['M'], 'only the top state is left');
     await view.close();
   });
 

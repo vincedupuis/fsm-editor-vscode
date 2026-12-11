@@ -13,6 +13,7 @@
 import * as vscode from 'vscode';
 import { generate, initCommon, isOldFormat, readMachine } from '../../src/common';
 import type { FsmEditorApi } from '../../src/extension';
+import { topState } from '../../src/model';
 import { basename, decodeText, encodeText } from '../../src/util';
 
 const VIEW_TYPE = 'fsmEditor.stateMachine';
@@ -229,7 +230,7 @@ export async function run(): Promise<void> {
     const now = readMachine(await read('Old.fsm'), await read('Old.fsm.layout'));
     assert(!('problems' in now), 'the model file is in the current format');
     const names = now.model.vertices.map((v) => v.name).join(',');
-    assert(names === ',Idle,state1*', `with the generated name of the unnamed state: ${names}`);
+    assert(names === 'Old,,Idle,state1*', `with the generated name of the unnamed state: ${names}`);
     await waitFor('the converted file as JSON again', () => (vscode.workspace.textDocuments.find((d) => same(d.uri, file('Old.fsm')))?.languageId === 'json' ? true : undefined));
     await command('workbench.action.closeAllEditors');
   });
@@ -255,7 +256,7 @@ export async function run(): Promise<void> {
     await write('Shop.fsm.layout', await read('Order.fsm.layout'));
     await openDiagram('Pay.fsm');
     const model = api.openModel(file('Pay.fsm'))!;
-    model.name = 'Checkout';
+    topState(model).name = 'Checkout';
     const refused = api.edit(file('Pay.fsm'), JSON.stringify(model));
     assert(!refused, `the new name is taken: ${refused}`);
     await waitFor('the diagram marked changed', () => (diagramTab('Pay.fsm')?.isDirty ? true : undefined));
@@ -278,7 +279,7 @@ export async function run(): Promise<void> {
       });
       assert(tab.viewType === VIEW_TYPE && tab.uri.path.endsWith('/StateMachine.fsm'), 'it opens in the diagram editor');
       const model = await waitFor('the new machine', () => api.openModel(tab.uri));
-      assert(model.name === 'StateMachine' && model.vertices.some((v) => v.type === 'initial') && model.vertices.some((v) => v.type === 'state' && v.name === 'Idle'), `the template's machine: ${model.vertices.map((v) => v.name || v.type)}`);
+      assert(topState(model).name === 'StateMachine' && model.vertices.some((v) => v.type === 'initial') && model.vertices.some((v) => v.type === 'state' && v.name === 'Idle'), `the template's machine: ${model.vertices.map((v) => v.name || v.type)}`);
       assert(model.kind === kind, `a ${kind} machine: ${model.kind}`);
       await command('workbench.action.revertAndCloseActiveEditor');
     }

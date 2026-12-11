@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { ExtractError, ExtractResult, extractSubmachine, proposedName } from '../../src/extract';
-import { FsmModel, Transition, Vertex, machineConnectionPoints } from '../../src/model';
+import { FsmModel, Transition, Vertex, machineConnectionPoints, machineName, topState } from '../../src/model';
 import { readMachine, validate, writeMachine } from '../../src/common';
 import { FakeClock, ModelBuilder, load, recorder, root } from './harness';
 
@@ -38,8 +38,7 @@ function extract(model: FsmModel, ids: string[], name = 'Sub'): ExtractResult {
 function essentials(m: FsmModel) {
   const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
   return {
-    name: m.name,
-    regions: m.regions.map((r) => r.id),
+    name: machineName(m),
     vertices: [...m.vertices].sort(byId).map((v) => [v.id, v.type, v.name, v.parent, v.submachine, v.ref, v.pointKind, v.group, v.anchors, v.regions?.map((r) => r.id)]),
     transitions: [...m.transitions].sort(byId).map((t) => [t.id, t.source, t.target, t.kind, t.triggers, t.guard, t.action]),
   };
@@ -124,8 +123,9 @@ describe('extract to submachine: models', () => {
     assert.deepEqual([ref.type, ref.parent, ref.ref, ref.pointKind], ['connectionPointRef', 'On', 'fault', 'exit']);
     assert.equal(transition(r.parent, 'On.fault#1').source, 'On.fault');
     const point = vertex(r.machine, 'On.fault')!;
-    assert.deepEqual([point.type, point.parent, point.name], ['exitPoint', 'On.', 'fault']);
-    assert.deepEqual(r.machine.regions.map((g) => g.id), ['On.']);
+    const top = topState(r.machine);
+    assert.deepEqual([point.type, point.parent, point.name], ['exitPoint', top.id, 'fault']);
+    assert.deepEqual(top.regions!.map((g) => g.id), ['On.']);
     assert.ok(vertex(r.machine, 'Playing')?.regions?.length === 2);
   });
 
@@ -234,7 +234,7 @@ async function run(machines: Record<string, FsmModel>, main: string, steps: Step
 
 /** Checks that extracting `ids` from machine `file` doesn't change the calls `steps` make. */
 async function sameBehavior(file: string, model: FsmModel, ids: string[], steps: Step[], others: Record<string, FsmModel> = {}) {
-  const main = model.name;
+  const main = machineName(model);
   const before = await run({ [file]: model, ...others }, main, steps);
   const r = extract(model, ids);
   const after = await run({ [file]: r.parent, 'Sub.fsm': r.machine, ...others }, main, steps);

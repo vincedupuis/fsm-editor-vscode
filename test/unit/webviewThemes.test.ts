@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 import { readMachine } from '../../src/common';
-import { FsmModel } from '../../src/model';
+import { FsmModel, machineName } from '../../src/model';
 import { Webview, closeBrowser, example } from './webview';
 
 after(closeBrowser);
@@ -208,8 +208,8 @@ describe('webview: themes and fonts', () => {
         }
         return { bad, lines };
       });
-      assert.ok(out.lines > 5, `${model.name}: ${out.lines} lines measured`);
-      failed.push(...out.bad.map((s) => `${model.name}: ${s}`));
+      assert.ok(out.lines > 5, `${machineName(model)}: ${out.lines} lines measured`);
+      failed.push(...out.bad.map((s) => `${machineName(model)}: ${s}`));
       await view.close();
     }
     assert.deepEqual(failed, [], 'text outside its box');

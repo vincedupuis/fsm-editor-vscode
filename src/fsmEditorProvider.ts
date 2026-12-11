@@ -3,7 +3,7 @@ import { Issue, LoadError, Problem, checkText, convertGroup, derivedIds, hasConf
 import { FONT_FILES, fontStyle, withFont } from './exportFont';
 import { ExtractError, extractSubmachine, namesInside, proposedName } from './extract';
 import { DiffSession, MergeFiles, MergeSession, Pane, Texts } from './sessions';
-import { ConnectionPointInfo, FsmModel, MachineInfo, SubmachineInfo, defaultModel, hasDefaultEntry, machineConnectionPoints, normalizeModel } from './model';
+import { ConnectionPointInfo, FsmModel, MachineInfo, SubmachineInfo, defaultModel, hasDefaultEntry, machineConnectionPoints, machineName, normalizeModel } from './model';
 import { TraceView } from './trace/replay';
 import { basename, decodeText, dirname, encodeText, joinPath, lowerDrive, relative, retargetSubmachines } from './util';
 import { showError } from './errors';
@@ -295,7 +295,10 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
     if (openContext.backupId) {
       try {
         const backup = JSON.parse(decodeText(await vscode.workspace.fs.readFile(vscode.Uri.parse(openContext.backupId))));
-        doc.state = { modelText: backup.modelText, layoutText: backup.layoutText, json: backup.json, problems: backup.problems, lines: new Map(backup.lines) };
+        // A backup of a version without top states holds a model without one: read again from the texts.
+        const reread = backup.json && !(JSON.parse(backup.json) as FsmModel).vertices.some((v) => !v.parent);
+        doc.state = reread ? stateOf(backup.modelText, backup.layoutText)
+          : { modelText: backup.modelText, layoutText: backup.layoutText, json: backup.json, problems: backup.problems, lines: new Map(backup.lines) };
       } catch {
         // the backup is gone: what is on disk
       }
@@ -518,7 +521,7 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
    */
   private async followName(doc: FsmDocument) {
     if (doc.readonly || doc.dirty || doc.merge || doc.uri.scheme === 'untitled' || doc.state.json === undefined || !this.documents.has(doc.uri.toString())) return;
-    const name = (JSON.parse(doc.state.json) as FsmModel).name;
+    const name = machineName(JSON.parse(doc.state.json) as FsmModel);
     const current = basename(doc.uri.path, '.fsm');
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || name === current) return;
     const from = doc.uri;
@@ -1262,7 +1265,7 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
         let summary: MachineSummary | null = null;
         try {
           const m = s.json ? normalizeModel(JSON.parse(s.json)) : undefined;
-          if (m) summary = { name: m.name, points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), model: m };
+          if (m) summary = { name: machineName(m), points: machineConnectionPoints(m), defaultEntry: hasDefaultEntry(m), model: m };
         } catch {
           summary = null;
         }
@@ -1286,7 +1289,7 @@ export class FsmEditorProvider implements vscode.CustomEditorProvider<FsmDocumen
         // An old file's names as converting it gives them.
         const converted = convertGroup([{ path: uri.path, text }])[0];
         if (converted.error || !converted.model) throw new LoadError(converted.error);
-        summary = { name: converted.model.name, points: machineConnectionPoints(converted.model), defaultEntry: hasDefaultEntry(converted.model), model: converted.model };
+        summary = { name: machineName(converted.model), points: machineConnectionPoints(converted.model), defaultEntry: hasDefaultEntry(converted.model), model: converted.model };
       } else {
         const loaded = load(text);
         summary = { name: loaded.name, points: loaded.points, defaultEntry: loaded.defaultEntry, model: loaded.model };

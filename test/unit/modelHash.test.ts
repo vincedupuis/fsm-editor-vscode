@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { FsmModel } from '../../src/model';
+import { FsmModel, topState } from '../../src/model';
 import { writeMachine } from '../../src/common';
 import { ModelBuilder, bundled, fileOf, generate, root } from './harness';
 
@@ -70,7 +70,7 @@ describe('model hash', () => {
       ['stereotype', (m) => (m.vertices.find((v) => v.name === 'A')!.stereotype = 'Critical')],
       ['note', (m) => (m.vertices.find((v) => v.id === 'n1')!.text = 'other')],
       ['documentation', (m) => (m.documentation = 'Other doc')],
-      ['machine name', (m) => (m.name = 'Hash2')],
+      ['machine name', (m) => (topState(m).name = 'Hash2')],
     ];
     for (const [what, change] of changes) {
       const m = structuredClone(base);
