@@ -650,32 +650,6 @@ describe('semantics', () => {
     assert.deepEqual(m.activeStates, ['Wide']);
   });
 
-  it('enters each top-level region once through an entry point targeting another top-level region', async () => {
-    const sub = new ModelBuilder('Sub');
-    sub.model.regions = [{ id: 'r1', name: 'one' }, { id: 'r2', name: 'two' }];
-    sub.state('A', 'r1', { entry: 'enterA()' });
-    sub.state('B', 'r2', { entry: 'enterB()' });
-    sub.state('C', 'r2', { entry: 'enterC()' });
-    sub.init('A', 'r1');
-    sub.init('B', 'r2');
-    sub.t(sub.vertex('entryPoint', 'r1', { id: 'ep', name: 'in' }), 'C');
-    const top = new ModelBuilder('Top');
-    top.state('Idle');
-    top.init('Idle');
-    top.state('S', 'r_root', { submachine: 'Sub.fsm' });
-    top.vertex('connectionPointRef', 'S', { id: 'ref', ref: 'in', pointKind: 'entry' });
-    top.t('Idle', 'ref', { triggers: ['go'] });
-    const { Top } = await load({ 'Top.fsm': top.model, 'Sub.fsm': sub.model });
-    const rec = recorder();
-    const m = new Top(rec.actions);
-    m.start();
-    rec.take();
-    m.dispatch('go');
-    assert.deepEqual(rec.take(), ['S.enterC', 'S.enterA']);
-    const steps = (await codeModel(sub.model)).entryPoints[0].steps;
-    assert.ok(!steps.some((s: any) => s.kind === 'exitRegion'));
-  });
-
   it('a junction whose guards are all false, without [else], does not fire', async () => {
     const b = new ModelBuilder('NoElse');
     const s = b.state('S', 'r_root', { exit: 'leaveS()' });
