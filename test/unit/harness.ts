@@ -1,8 +1,9 @@
 /**
- * Test helpers: build models in code, generate code for them with fsm-cli's code
- * generator in fsm-editor-common's WebAssembly module (common/common.wasm, as the
- * extension does) and the bundled templates (common/templates/ts.jinja), bundle
- * and load the TypeScript, and record what the machines call.
+ * Test helpers: build models in code, generate TypeScript for them with fsm-cli's
+ * code generator in fsm-editor-common's WebAssembly module (common/common.wasm, as
+ * the extension does) and its bundled template (common/templates/ts.jinja), bundle
+ * and load it, and record what the machines call: the extraction to a submachine
+ * is checked by running a machine before and after it.
  */
 import * as esbuild from 'esbuild';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,14 +29,14 @@ export function idOf(model: FsmModel, id: string): string {
 }
 
 /** The module's response for `machines` (file name → model or file text), all generated, in a folder /m. */
-export async function run(machines: Record<string, FsmModel | string>, template: string, templateName = 'test.jinja'): Promise<FsmResponse> {
+async function run(machines: Record<string, FsmModel | string>, template: string, templateName = 'test.jinja'): Promise<FsmResponse> {
   const files: Record<string, string> = {};
   for (const [name, m] of Object.entries(machines)) files[`/m/${name}`] = typeof m === 'string' ? m : fileOf(m);
   return generateWith({ cwd: '/m', files, generate: Object.keys(machines), template, templateName });
 }
 
 /** A failed generation: the module's error, with the problems it reported. */
-export class GenerateFailure extends Error {
+class GenerateFailure extends Error {
   constructor(readonly response: FsmResponse) {
     super([response.error ?? `exit code ${response.exitCode}`, ...response.issues.map((i) => `  ${i.file}:${i.line}: ${i.severity}: ${i.message}`)].join('\n'));
   }
@@ -46,23 +47,14 @@ export class GenerateFailure extends Error {
 }
 
 /** Generates `machines` with a template's text; throws GenerateFailure when nothing is generated. */
-export async function generate(machines: Record<string, FsmModel | string>, template: string, templateName?: string): Promise<{ files: FsmFile[]; issues: FsmIssue[] }> {
+async function generate(machines: Record<string, FsmModel | string>, template: string, templateName?: string): Promise<{ files: FsmFile[]; issues: FsmIssue[] }> {
   const r = await run(machines, template, templateName);
   if (r.exitCode !== 0) throw new GenerateFailure(r);
   return r;
 }
 
 /** A bundled template's text (common/templates/<name>.jinja). */
-export const bundled = (name: 'ts' | 'sml') => readFileSync(join(root, 'common/templates', `${name}.jinja`), 'utf8');
-
-/** Template printing the code model of each machine as JSON, in <machine>.json: the keys of the code model. */
-const DUMP = `{% filter file(machine.name ~ ".json") %}{{ {"machine": machine, "regions": regions, "topRegions": topRegions, "states": states, "events": events, "timers": timers, "signals": signals, "actions": actions, "conditions": conditions, "activities": activities, "transitions": transitions, "submachines": submachines, "entryPoints": entryPoints, "exitPoints": exitPoints, "start": start, "invariants": invariants, "features": features, "tables": tables} | tojson }}{% endfilter %}`;
-
-/** The code model of a machine, as templates see it. */
-export async function codeModel(model: FsmModel): Promise<any> {
-  const { files } = await generate({ [`${model.name}.fsm`]: model }, DUMP);
-  return JSON.parse(files[0].content);
-}
+const bundled = (name: 'ts') => readFileSync(join(root, 'common/templates', `${name}.jinja`), 'utf8');
 
 /** Builds an FsmModel in code; every method returns the new element's id. */
 export class ModelBuilder {

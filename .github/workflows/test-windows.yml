@@ -1,7 +1,5 @@
-# Runs the unit tests on Windows on every push and pull request, so that the
-# C++ of the Boost.SML template (fsm-cli's sml.jinja) is compiled with MSVC, the
-# compiler of FSM Editor for Visual Studio's users, then the smoke test in
-# desktop VS Code. The release workflow tests on Linux with GCC.
+# Runs the unit tests on Windows on every push and pull request, then the smoke
+# test in desktop VS Code. The release workflow tests on Linux.
 name: Test on Windows
 
 on:
@@ -19,19 +17,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-
-      # Puts MSVC's cl on the PATH, which the tests pick first on Windows: runs
-      # vcvars64.bat and passes the variables it changes on to the next steps.
-      - name: Set up MSVC
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw "No Visual Studio with the C++ tools found." }
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
-            if ($_ -match '^([^=]+)=(.*)$' -and [Environment]::GetEnvironmentVariable($Matches[1]) -ne $Matches[2]) {
-              "$($Matches[1])=$($Matches[2])" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-            }
-          }
 
       - run: npm ci
 

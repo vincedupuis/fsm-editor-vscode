@@ -1,0 +1,17 @@
+fsm Traced transition Traced.initial#1 initial -> S
+fsm Traced enter S S
+fsm Traced event e e
+fsm Traced exit S S
+fsm Traced transition S#1 S -> j (e)
+fsm Traced transition j#2 j -> Y
+fsm Traced enter Y Y
+fsm Traced event back back
+fsm Traced exit Y Y
+fsm Traced transition Y#1 Y -> S (back)
+fsm Traced enter S S
+fsm Traced event e e
+fsm Traced exit S S
+fsm Traced transition S#1 S -> j (e)
+fsm Traced transition j#1 j -> c
+fsm Traced transition c#1 c -> X
+fsm Traced enter X X

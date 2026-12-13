@@ -1,0 +1,8 @@
+fsm Order transition Order.initial#1 initial -> Cart
+fsm Order enter Cart Cart
+fsm Order event checkout checkout
+fsm Order exit Cart Cart
+fsm Order transition Cart#1 Cart -> Payment (checkout)
+fsm Order enter Payment Payment
+fsm Order.Payment transition Payment.initial#1 initial -> Authorizing
+fsm Order.Payment enter Authorizing Authorizing
